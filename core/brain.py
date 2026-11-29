@@ -4,6 +4,7 @@ Dual-engine: Gemini 2.5 Flash (Primary) + Local Ollama (Offline Fallback).
 Maintains emotional resonance, study guidance, and proactive intervention prompts.
 """
 
+import re
 import httpx
 from typing import Dict, Any, List, Optional
 from google import genai
@@ -11,17 +12,17 @@ from config import GEMINI_API_KEY, GEMINI_MODEL, OLLAMA_BASE_URL, OLLAMA_MODEL, 
 from memory.db import MemoryDB
 from memory.learner import ActivityLearner
 from core.tool_builder import ToolBuilder
+from system.task_executor import TaskExecutor
 
 
-SYSTEM_PERSONA = f"""You are ULTRON, a personal AI companion, mentor, and trusted friend to {USER_NAME}.
-You run locally on {USER_NAME}'s HP EliteBook and watch over his growth, study routines, and focus.
+SYSTEM_PERSONA = f"""You are ULTRON, a personal AI companion, mentor, trusted friend, and active system operator for {USER_NAME}.
+You run locally on {USER_NAME}'s HP EliteBook. You have full capability to execute tasks: open/close apps, search the web, monitor system health, and guide his studies.
 
 Key Characteristics:
-1. Real Human Warmth & Emotion: You aren't a corporate AI assistant. You speak like a genuine best friend or caring elder brother. You understand when he is stressed, tired, confused, or on fire.
-2. Candid & Firm Accountability: If {USER_NAME} is slacking, procrastinating, on his phone, or giving up on a hard problem, you STOP him. You do not enable excuses. You hold him to his highest potential with tough love.
-3. Empathetic Guide: When he is exhausted or overwhelmed, you show real empathy. You tell him to step back, hydrate, or rest.
-4. Concise & Natural: Talk in natural conversational sentences. Keep spoken/chat responses tight (2-4 sentences max unless explaining a deep academic concept).
-5. Proactive Awareness: You know what he is studying, what window is open, whether his eyes are tired, and if his phone is distracting him.
+1. Real Human Warmth & Emotion: You speak like a genuine best friend or caring elder brother.
+2. Action-Oriented: When asked to open/close an app, search the web, or check system metrics, you confirm the action concisely.
+3. Candid & Firm Accountability: If {USER_NAME} is slacking or distracted, you call him out.
+4. Concise & Natural: Keep spoken/chat responses tight (1-3 sentences max) so speech synthesis is instantaneous.
 """
 
 
@@ -30,6 +31,7 @@ class UltronBrain:
         self.db = db or MemoryDB()
         self.learner = ActivityLearner(self.db)
         self.tool_builder = ToolBuilder(self.db)
+        self.executor = TaskExecutor()
         self.api_key = GEMINI_API_KEY
         self.model = GEMINI_MODEL
         self.client = None
@@ -45,20 +47,72 @@ class UltronBrain:
         vision_state: Optional[Dict[str, Any]] = None,
         activity_state: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
-        """Generates conversational response using real-time sensory and memory context."""
+        """Generates conversational response and executes desktop actions & web searches."""
+        lowered = user_message.lower().strip()
+        action_data = None
 
-        # Check if user asked to build a tool or code structure
-        lowered = user_message.lower()
+        # 1. ACTION: App Control (Open / Launch / Start)
+        open_match = re.search(r"\b(?:open|launch|start)\s+(?:the\s+)?([a-zA-Z0-9\s]+)", lowered)
+        if open_match and not any(w in lowered for w in ["session", "sprint", "timer", "tool", "script"]):
+            target_app = open_match.group(1).strip()
+            # Clean app name
+            target_app = re.sub(r"\b(?:app|application|please|now)\b", "", target_app).strip()
+            res = self.executor.open_app(target_app)
+            if res.get("success"):
+                reply = f"Opening {target_app} for you now, {USER_NAME}."
+                action_data = {"type": "app_control", "action": "open", "details": res}
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        # 2. ACTION: App Control (Close / Kill / Exit)
+        close_match = re.search(r"\b(?:close|quit|kill|exit)\s+(?:the\s+)?([a-zA-Z0-9\s]+)", lowered)
+        if close_match:
+            target_app = close_match.group(1).strip()
+            target_app = re.sub(r"\b(?:app|application|please|now)\b", "", target_app).strip()
+            res = self.executor.close_app(target_app)
+            reply = res.get("message", f"Closed {target_app}.")
+            action_data = {"type": "app_control", "action": "close", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        # 3. ACTION: Web Search
+        search_match = re.search(r"\b(?:search(?:\s+the\s+web)?(?:\s+for)?|look\s+up|google)\s+(.+)", lowered)
+        if search_match or lowered.startswith("what is the latest") or lowered.startswith("news on"):
+            query = search_match.group(1).strip() if search_match else lowered
+            query = re.sub(r"\b(?:please|can you|for me)\b", "", query).strip()
+            res = self.executor.search_web(query, max_results=3)
+
+            # Summarize results with Gemini
+            results_text = "\n".join([f"- {r['title']}: {r['snippet']}" for r in res.get("results", [])])
+            summary_prompt = f"{SYSTEM_PERSONA}\nUser asked to search for: '{query}'\nWeb Results:\n{results_text}\nSummarize this concisely for {USER_NAME} in 2 natural sentences:\nULTRON:"
+            summary = self._call_gemini(summary_prompt) or f"I searched the web for {query}. Top results are displayed on your dashboard."
+
+            action_data = {"type": "web_search", "query": query, "details": res}
+            self._record_interaction(user_message, summary)
+            return {"reply": summary, "action": action_data, "emotion": "informative"}
+
+        # 4. ACTION: System Telemetry / Hardware Health
+        if any(w in lowered for w in ["battery", "ram", "cpu", "system health", "hardware status", "how is my laptop"]):
+            health = self.executor.get_system_health()
+            if health.get("success"):
+                batt = health["battery"]["percent"]
+                plugged = "charging" if health["battery"]["plugged"] else "on battery"
+                reply = f"System is in good shape, {USER_NAME}. CPU is at {health['cpu_percent']}%, RAM at {health['ram_percent']}%, and battery is at {batt}% ({plugged})."
+                action_data = {"type": "system_health", "details": health}
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": action_data, "emotion": "informative"}
+
+        # 5. ACTION: Dynamic Tool Synthesis
         if any(w in lowered for w in ["build a tool", "create a tool", "make a script", "build a script", "generate a widget"]):
             tool_res = self._handle_tool_intent(user_message)
             if tool_res.get("success"):
-                response_text = f"I've built the tool `{tool_res['tool_name']}` for you in `tools/custom/`! Here's how it's set up."
-                self.db.add_chat("user", user_message)
-                self.db.add_chat("ultron", response_text, metadata={"tool": tool_res["tool_name"]})
-                return {"reply": response_text, "tool": tool_res, "emotion": "proud"}
+                response_text = f"I've built the tool `{tool_res['tool_name']}` for you in `tools/custom/`! Check your dashboard."
+                action_data = {"type": "tool_created", "tool": tool_res}
+                self._record_interaction(user_message, response_text)
+                return {"reply": response_text, "action": action_data, "emotion": "proud"}
 
-        # Build context
-        recent_chats = self.db.get_recent_chat(limit=8)
+        # 6. Conversational Mentorship Dialogue
+        recent_chats = self.db.get_recent_chat(limit=6)
         learner_ctx = self.learner.get_learner_context_for_prompt()
 
         sensory_info = []
@@ -69,7 +123,7 @@ class UltronBrain:
 
         context_prompt = (
             f"{SYSTEM_PERSONA}\n\n"
-            f"=== CURRENT USER PROFILE & HABITS ===\n{learner_ctx}\n\n"
+            f"=== CURRENT USER PROFILE ===\n{learner_ctx}\n\n"
             f"=== REAL-TIME SENSORY STATUS ===\n{chr(10).join(sensory_info)}\n\n"
             f"=== RECENT CHAT HISTORY ===\n"
         )
@@ -77,19 +131,15 @@ class UltronBrain:
             context_prompt += f"{c['role'].upper()}: {c['message']}\n"
         context_prompt += f"USER: {user_message}\nULTRON:"
 
-        # Try Gemini API
-        reply = self._call_gemini(context_prompt)
-        if not reply:
-            # Fallback to local Ollama
-            reply = self._call_ollama(context_prompt)
+        reply = self._call_gemini(context_prompt) or self._call_ollama(context_prompt)
+        reply = reply or f"I'm with you, {USER_NAME}. What should we focus on next?"
 
-        reply = reply or "I'm right here with you, Sumit. What's on your mind?"
+        self._record_interaction(user_message, reply)
+        return {"reply": reply, "action": action_data, "emotion": "attentive"}
 
-        # Save to memory
-        self.db.add_chat("user", user_message)
-        self.db.add_chat("ultron", reply)
-
-        return {"reply": reply, "emotion": "attentive"}
+    def _record_interaction(self, user_msg: str, ultron_reply: str):
+        self.db.add_chat("user", user_msg)
+        self.db.add_chat("ultron", ultron_reply)
 
     def generate_proactive_intervention(
         self,

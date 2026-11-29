@@ -154,6 +154,13 @@ async def chat_endpoint(req: ChatRequest):
         activity_state=a_state
     )
 
+    # Broadcast visual action event if an action was executed
+    if result.get("action"):
+        threadsafe_broadcast({
+            "type": "action_execution",
+            "action": result["action"]
+        })
+
     # Speak response through speaker asynchronously
     speaker.speak(result["reply"], block=False)
 
@@ -194,6 +201,16 @@ async def voice_endpoint(req: VoiceSelectRequest):
     return {"status": "ok", "current_voice": req.voice}
 
 
+class AudioTargetRequest(BaseModel):
+    target: str  # "browser", "laptop", "both", "mute"
+
+
+@app.post("/api/settings/audio_target")
+async def audio_target_endpoint(req: AudioTargetRequest):
+    speaker.set_output_target(req.target)
+    return {"status": "ok", "audio_target": req.target}
+
+
 @app.get("/api/status")
 async def status_endpoint():
     return {
@@ -202,6 +219,7 @@ async def status_endpoint():
         "habits": db.get_all_habits(),
         "voice_alerts_enabled": guardian.voice_alerts_enabled,
         "current_voice": speaker.voice,
+        "audio_target": speaker.output_target,
     }
 
 

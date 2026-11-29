@@ -45,14 +45,24 @@ def sanitize_for_speech(text: str) -> str:
 
 
 class Speaker:
-    def __init__(self, voice: str = DEFAULT_VOICE):
+    def __init__(self, voice: str = DEFAULT_VOICE, output_target: str = "browser"):
         self.voice = voice
+        self.output_target = output_target  # "browser" (default), "laptop", "both", "mute"
         self.lock = threading.Lock()
         self.is_speaking = False
         self.on_speak_callback: Optional[Callable[[str, bytes], None]] = None
         self._piper_voice = None
 
     def set_voice(self, voice_name: str):
+        self.voice = voice_name
+
+    def set_output_target(self, target: str):
+        """Sets destination: 'browser' (web audio), 'laptop' (ffplay), 'both', or 'mute'."""
+        self.output_target = target
+        print(f"[Speaker] Audio output routed to: {target}")
+
+    def set_on_speak_listener(self, callback: Callable[[str, bytes], None]):
+        self.on_speak_callback = callback
         self.voice = voice_name
 
     def set_on_speak_listener(self, callback: Callable[[str, bytes], None]):
@@ -124,15 +134,15 @@ class Speaker:
                             with open(audio_file, "rb") as f:
                                 audio_bytes = f.read()
 
-                # Dispatch to web/phone clients
-                if audio_bytes and self.on_speak_callback:
+                # 1. Dispatch to web/phone clients if output_target is 'browser' or 'both'
+                if self.output_target in ("browser", "both") and audio_bytes and self.on_speak_callback:
                     try:
                         self.on_speak_callback(clean_text, audio_bytes)
                     except Exception:
                         pass
 
-                # Play on laptop speakers
-                if audio_file and os.path.exists(audio_file):
+                # 2. Play on laptop speakers only if target is 'laptop' or 'both' (prevents echo / double voice)
+                if self.output_target in ("laptop", "both") and audio_file and os.path.exists(audio_file):
                     subprocess.run(
                         ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", audio_file],
                         check=False
