@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.log
+*.mp3
+*.wav
+*.tmp
+temp/
+dist/
+build/
+.cache/

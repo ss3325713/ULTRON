@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ULTRON | Autonomous Companion</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 15px rgba(59, 130, 246, 0.4); }
+            50% { box-shadow: 0 0 30px rgba(59, 130, 246, 0.8); }
+        }
+        .ultron-glow { animation: pulseGlow 3s infinite ease-in-out; }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col font-sans selection:bg-blue-600">
+
+    <!-- Top Navigation Header -->
+    <header class="border-b border-slate-800/80 bg-slate-900/60 backdrop-blur-md sticky top-0 z-50 px-4 py-3 flex items-center justify-between">
+        <div class="flex items-center space-x-3">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-cyan-400 flex items-center justify-center font-black text-white text-lg tracking-wider ultron-glow">
+                U
+            </div>
+            <div>
+                <h1 class="font-bold text-lg leading-tight tracking-wide flex items-center gap-2">
+                    ULTRON <span class="text-xs px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">PROACTIVE</span>
+                </h1>
+                <p class="text-xs text-slate-400">HP EliteBook 745 G2 Hub &bull; Companion to Sumit</p>
+            </div>
+        </div>
+
+        <div class="flex items-center space-x-3">
+            <span id="socket-status" class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse"></span> Online
+            </span>
+            <button id="toggle-camera-btn" onclick="toggleCamera()" class="px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 transition flex items-center gap-1.5">
+                <i class="fa-solid fa-video"></i> <span>Feed</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Grid Dashboard -->
+    <main class="flex-1 max-w-7xl w-full mx-auto p-4 md:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- Left Column: Status, Vision & Study Guardian (5 Cols) -->
+        <div class="lg:col-span-5 space-y-6 flex flex-col">
+
+            <!-- Live Camera Feed (Collapsible) -->
+            <div id="camera-container" class="bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden shadow-xl hidden">
+                <div class="px-4 py-2.5 bg-slate-800/60 flex items-center justify-between border-b border-slate-800 text-xs text-slate-300">
+                    <span class="flex items-center gap-2"><i class="fa-solid fa-eye text-cyan-400"></i> Vision Perception</span>
+                    <span class="text-[10px] text-slate-400">3 FPS Low-Power Stream</span>
+                </div>
+                <div class="relative aspect-video bg-black flex items-center justify-center">
+                    <img id="live-feed" src="/video_feed" class="w-full h-full object-cover" alt="ULTRON Vision" onerror="this.classList.add('hidden')">
+                </div>
+            </div>
+
+            <!-- Sensory HUD Cards -->
+            <div class="grid grid-cols-2 gap-3">
+                <!-- Presence Card -->
+                <div class="bg-slate-900/80 border border-slate-800/80 p-3.5 rounded-xl">
+                    <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-between">
+                        Presence <i class="fa-solid fa-user-check text-slate-500"></i>
+                    </div>
+                    <div id="val-presence" class="text-base font-bold text-slate-200">Checking...</div>
+                    <div id="val-last-seen" class="text-[11px] text-slate-400 mt-0.5">--</div>
+                </div>
+
+                <!-- Fatigue & Eyes Card -->
+                <div class="bg-slate-900/80 border border-slate-800/80 p-3.5 rounded-xl">
+                    <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-between">
+                        Fatigue State <i class="fa-solid fa-heart-pulse text-slate-500"></i>
+                    </div>
+                    <div id="val-fatigue" class="text-base font-bold text-emerald-400 capitalize">Normal</div>
+                    <div id="val-eyes" class="text-[11px] text-slate-400 mt-0.5">Eyes Alert</div>
+                </div>
+
+                <!-- Phone Distraction Card -->
+                <div class="bg-slate-900/80 border border-slate-800/80 p-3.5 rounded-xl">
+                    <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-between">
+                        Phone Watch <i class="fa-solid fa-mobile-screen text-slate-500"></i>
+                    </div>
+                    <div id="val-phone" class="text-base font-bold text-slate-200">No Phone</div>
+                    <div id="val-phone-sub" class="text-[11px] text-slate-400 mt-0.5">Hands Free</div>
+                </div>
+
+                <!-- Active App Category -->
+                <div class="bg-slate-900/80 border border-slate-800/80 p-3.5 rounded-xl">
+                    <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1 flex items-center justify-between">
+                        Active App <i class="fa-solid fa-laptop-code text-slate-500"></i>
+                    </div>
+                    <div id="val-app-cat" class="text-base font-bold text-blue-400 capitalize">Productive</div>
+                    <div id="val-app-title" class="text-[11px] text-slate-400 mt-0.5 truncate" title="Active Window">--</div>
+                </div>
+            </div>
+
+            <!-- Study Session & Guardian Control -->
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 shadow-lg space-y-3">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                        <i class="fa-solid fa-bullseye text-blue-400"></i> Study Session & Guardian
+                    </h3>
+                    <span id="session-badge" class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                        Active Focus
+                    </span>
+                </div>
+
+                <div class="flex gap-2">
+                    <input id="subject-input" type="text" value="Core Engineering" placeholder="Subject / Goal..." class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-blue-500">
+                    <button onclick="toggleStudySession()" id="btn-session" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition">
+                        Pause
+                    </button>
+                </div>
+
+                <!-- Proactive Intervention Banner -->
+                <div id="intervention-banner" class="hidden p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+                    <div class="font-bold flex items-center gap-1.5 mb-1">
+                        <i class="fa-solid fa-triangle-exclamation text-amber-400"></i> ULTRON Intervention
+                    </div>
+                    <p id="intervention-text" class="text-slate-300"></p>
+                </div>
+            </div>
+
+            <!-- Dynamic Tools & Self-Healing Summary -->
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 shadow-lg flex-1">
+                <div class="flex items-center justify-between mb-2">
+                    <h3 class="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                        <i class="fa-solid fa-microchip text-cyan-400"></i> Custom Tools & Repairs
+                    </h3>
+                    <button onclick="refreshTools()" class="text-slate-400 hover:text-white text-xs"><i class="fa-solid fa-rotate"></i></button>
+                </div>
+                <div id="tools-list" class="space-y-2 max-h-48 overflow-y-auto text-xs">
+                    <div class="text-slate-500 italic">No custom tools generated yet. Say "build a tool for..." to create one!</div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Right Column: Interactive Conversational Companion (7 Cols) -->
+        <div class="lg:col-span-7 bg-slate-900/90 border border-slate-800 rounded-2xl flex flex-col h-[650px] shadow-2xl overflow-hidden">
+            <!-- Chat Header -->
+            <div class="px-5 py-3 border-b border-slate-800 bg-slate-900/60 flex items-center justify-between">
+                <div class="flex items-center space-x-2.5">
+                    <div class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></div>
+                    <span class="font-semibold text-sm">Dialogue & Guidance</span>
+                </div>
+                <div class="text-xs text-slate-400 flex items-center gap-2">
+                    <span id="audio-indicator" class="hidden text-cyan-400 items-center gap-1">
+                        <i class="fa-solid fa-volume-high animate-bounce"></i> Speaking...
+                    </span>
+                    <button onclick="clearChat()" class="hover:text-slate-200 transition" title="Clear Chat"><i class="fa-solid fa-trash-can"></i></button>
+                </div>
+            </div>
+
+            <!-- Messages Stream Area -->
+            <div id="messages-container" class="flex-1 p-4 md:p-5 overflow-y-auto space-y-4 text-sm">
+                <!-- Welcome Message -->
+                <div class="flex items-start gap-3">
+                    <div class="w-8 h-8 rounded-lg bg-blue-600/30 border border-blue-500/40 flex items-center justify-center text-blue-400 text-xs font-bold shrink-0 mt-0.5">
+                        U
+                    </div>
+                    <div class="bg-slate-800/80 border border-slate-700/60 rounded-2xl rounded-tl-sm px-4 py-2.5 text-slate-200 max-w-[85%] shadow-sm">
+                        Hey Sumit! I am online on your HP EliteBook. I'm watching your focus, keeping track of your study sessions, and I'll jump in whenever you get distracted or tired. What are we tackling right now?
+                    </div>
+                </div>
+            </div>
+
+            <!-- Chat & Voice Input Box -->
+            <div class="p-3 md:p-4 border-t border-slate-800 bg-slate-950/80">
+                <form id="chat-form" onsubmit="sendMessage(event)" class="flex items-center gap-2">
+                    <input id="user-input" type="text" autocomplete="off" placeholder="Talk to Ultron, ask for guidance, or say 'build a tool for...'" class="flex-1 bg-slate-900 border border-slate-700/80 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition">
+                    
+                    <button type="button" id="mic-btn" onclick="toggleVoiceInput()" class="w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-center text-slate-300 hover:text-white transition" title="Voice Input">
+                        <i class="fa-solid fa-microphone"></i>
+                    </button>
+
+                    <button type="submit" id="send-btn" class="w-10 h-10 rounded-xl bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center transition shadow-md shadow-blue-600/30">
+                        <i class="fa-solid fa-paper-plane"></i>
+                    </button>
+                </form>
+            </div>
+        </div>
+
+    </main>
+
+    <!-- Hidden audio element for browser audio playback on mobile/remote devices -->
+    <audio id="ultron-audio" class="hidden"></audio>
+
+    <script>
+        let ws;
+        let isCameraOpen = false;
+        let isSessionActive = true;
+        let recognition = null;
+        let isRecording = false;
+
+        function connectWebSocket() {
+            const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const wsUrl = `${proto}//${window.location.host}/ws`;
+            ws = new WebSocket(wsUrl);
+
+            ws.onopen = () => {
+                document.getElementById('socket-status').innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse"></span> Online';
+            };
+
+            ws.onclose = () => {
+                document.getElementById('socket-status').innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-rose-400 mr-1.5"></span> Reconnecting...';
+                setTimeout(connectWebSocket, 2000);
+            };
+
+            ws.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                if (data.type === 'state_update') {
+                    updateSensoryHUD(data.vision, data.activity);
+                } else if (data.type === 'intervention') {
+                    showIntervention(data.reason, data.text);
+                } else if (data.type === 'audio_playback') {
+                    playBrowserAudio(data.audio_base64);
+                }
+            };
+        }
+
+        function updateSensoryHUD(v, a) {
+            if (!v || !a) return;
+
+            // Presence
+            const elPres = document.getElementById('val-presence');
+            const elLast = document.getElementById('val-last-seen');
+            if (v.present) {
+                elPres.textContent = 'At Desk';
+                elPres.className = 'text-base font-bold text-emerald-400';
+                elLast.textContent = 'Active now';
+            } else {
+                elPres.textContent = 'Away';
+                elPres.className = 'text-base font-bold text-amber-400';
+                elLast.textContent = `Left ${Math.round(v.last_seen_sec_ago)}s ago`;
+            }
+
+            // Fatigue
+            const elFatigue = document.getElementById('val-fatigue');
+            const elEyes = document.getElementById('val-eyes');
+            elFatigue.textContent = v.fatigue_level;
+            if (v.fatigue_level === 'sleeping') {
+                elFatigue.className = 'text-base font-bold text-rose-500 capitalize animate-pulse';
+                elEyes.textContent = 'Eyes Closed / Slumped!';
+            } else if (v.fatigue_level === 'drowsy') {
+                elFatigue.className = 'text-base font-bold text-amber-400 capitalize';
+                elEyes.textContent = 'Heavy Blinking / Yawning';
+            } else {
+                elFatigue.className = 'text-base font-bold text-emerald-400 capitalize';
+                elEyes.textContent = 'Alert & Attentive';
+            }
+
+            // Phone
+            const elPhone = document.getElementById('val-phone');
+            const elPhoneSub = document.getElementById('val-phone-sub');
+            if (v.phone_detected) {
+                elPhone.textContent = 'PHONE IN HAND!';
+                elPhone.className = 'text-base font-bold text-rose-500 animate-pulse';
+                elPhoneSub.textContent = `Holding for ${v.distraction_sec}s`;
+            } else {
+                elPhone.textContent = 'No Phone';
+                elPhone.className = 'text-base font-bold text-slate-200';
+                elPhoneSub.textContent = 'Hands Free';
+            }
+
+            // Active App
+            const elAppCat = document.getElementById('val-app-cat');
+            const elAppTitle = document.getElementById('val-app-title');
+            elAppTitle.textContent = a.window_title || 'Desktop';
+            elAppCat.textContent = a.category;
+            if (a.category === 'distraction') {
+                elAppCat.className = 'text-base font-bold text-rose-400 capitalize';
+            } else if (a.category === 'productive') {
+                elAppCat.className = 'text-base font-bold text-cyan-400 capitalize';
+            } else {
+                elAppCat.className = 'text-base font-bold text-slate-300 capitalize';
+            }
+        }
+
+        function showIntervention(reason, text) {
+            const banner = document.getElementById('intervention-banner');
+            const p = document.getElementById('intervention-text');
+            p.textContent = text;
+            banner.classList.remove('hidden');
+
+            appendMessage('ultron', text, true);
+
+            // Hide banner after 12s
+            setTimeout(() => {
+                banner.classList.add('hidden');
+            }, 12000);
+        }
+
+        async function sendMessage(e) {
+            e.preventDefault();
+            const input = document.getElementById('user-input');
+            const text = input.value.trim();
+            if (!text) return;
+
+            appendMessage('user', text);
+            input.value = '';
+
+            try {
+                const resp = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({message: text})
+                });
+                const data = await resp.json();
+                appendMessage('ultron', data.reply);
+                if (data.tool && data.tool.success) {
+                    refreshTools();
+                }
+            } catch (err) {
+                appendMessage('ultron', "Network hiccup, Sumit. But I'm still here.");
+            }
+        }
+
+        function appendMessage(role, text, isIntervention = false) {
+            const container = document.getElementById('messages-container');
+            const row = document.createElement('div');
+            row.className = `flex items-start gap-3 ${role === 'user' ? 'justify-end' : ''}`;
+
+            if (role === 'user') {
+                row.innerHTML = `
+                    <div class="bg-blue-600 text-white rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[85%] shadow-sm">
+                        ${escapeHtml(text)}
+                    </div>
+                    <div class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 text-xs font-bold shrink-0 mt-0.5">
+                        S
+                    </div>
+                `;
+            } else {
+                const borderClass = isIntervention ? 'border-amber-500/50 bg-amber-950/20 text-amber-100' : 'border-slate-700/60 bg-slate-800/80 text-slate-200';
+                row.innerHTML = `
+                    <div class="w-8 h-8 rounded-lg bg-blue-600/30 border border-blue-500/40 flex items-center justify-center text-blue-400 text-xs font-bold shrink-0 mt-0.5">
+                        U
+                    </div>
+                    <div class="${borderClass} border rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[85%] shadow-sm">
+                        ${escapeHtml(text)}
+                    </div>
+                `;
+            }
+
+            container.appendChild(row);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function escapeHtml(str) {
+            return str.replace(/[&<>'"]/g, tag => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'
+            }[tag] || tag));
+        }
+
+        function toggleCamera() {
+            const c = document.getElementById('camera-container');
+            isCameraOpen = !isCameraOpen;
+            if (isCameraOpen) {
+                c.classList.remove('hidden');
+            } else {
+                c.classList.add('hidden');
+            }
+        }
+
+        function toggleStudySession() {
+            isSessionActive = !isSessionActive;
+            const btn = document.getElementById('btn-session');
+            const badge = document.getElementById('session-badge');
+            const subj = document.getElementById('subject-input').value;
+
+            if (isSessionActive) {
+                btn.textContent = 'Pause';
+                btn.className = 'px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition';
+                badge.textContent = 'Active Focus';
+                badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+                fetch('/api/session', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({active: true, subject: subj})
+                });
+            } else {
+                btn.textContent = 'Resume';
+                btn.className = 'px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-semibold transition';
+                badge.textContent = 'Paused';
+                badge.className = 'px-2 py-0.5 text-[10px] font-bold uppercase rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30';
+                fetch('/api/session', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({active: false, subject: subj})
+                });
+            }
+        }
+
+        async function refreshTools() {
+            try {
+                const resp = await fetch('/api/tools');
+                const tools = await resp.json();
+                const container = document.getElementById('tools-list');
+                if (tools.length === 0) {
+                    container.innerHTML = '<div class="text-slate-500 italic">No custom tools generated yet. Say "build a tool for..." to create one!</div>';
+                    return;
+                }
+                container.innerHTML = '';
+                tools.forEach(t => {
+                    const item = document.createElement('div');
+                    item.className = 'p-2 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between';
+                    item.innerHTML = `
+                        <div>
+                            <div class="font-semibold text-slate-200">${escapeHtml(t.name)}</div>
+                            <div class="text-[10px] text-slate-400 truncate max-w-xs">${escapeHtml(t.description)}</div>
+                        </div>
+                        <span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-mono">${t.code_path.split('.').pop()}</span>
+                    `;
+                    container.appendChild(item);
+                });
+            } catch (e) {}
+        }
+
+        function playBrowserAudio(base64) {
+            const audio = document.getElementById('ultron-audio');
+            audio.src = 'data:audio/mp3;base64,' + base64;
+            const indicator = document.getElementById('audio-indicator');
+            indicator.classList.remove('hidden');
+            audio.play().catch(e => console.log('Audio autoplay prevented:', e));
+            audio.onended = () => {
+                indicator.classList.add('hidden');
+            };
+        }
+
+        function toggleVoiceInput() {
+            if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+                alert("Speech recognition isn't supported in this browser. You can type directly!");
+                return;
+            }
+
+            if (isRecording) {
+                if (recognition) recognition.stop();
+                return;
+            }
+
+            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+            recognition = new SpeechRec();
+            recognition.continuous = false;
+            recognition.interimResults = false;
+            recognition.lang = 'en-US';
+
+            const micBtn = document.getElementById('mic-btn');
+
+            recognition.onstart = () => {
+                isRecording = true;
+                micBtn.className = 'w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center animate-pulse';
+            };
+
+            recognition.onresult = (e) => {
+                const transcript = e.results[0][0].transcript;
+                document.getElementById('user-input').value = transcript;
+                sendMessage(new Event('submit'));
+            };
+
+            recognition.onerror = () => {
+                isRecording = false;
+                micBtn.className = 'w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-center text-slate-300';
+            };
+
+            recognition.onend = () => {
+                isRecording = false;
+                micBtn.className = 'w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-center text-slate-300';
+            };
+
+            recognition.start();
+        }
+
+        function clearChat() {
+            document.getElementById('messages-container').innerHTML = '';
+        }
+
+        window.onload = () => {
+            connectWebSocket();
+            refreshTools();
+        };
+    </script>
+</body>
+</html>

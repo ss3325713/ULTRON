@@ -1,0 +1,39 @@
+"""ULTRON Configuration Loader and System Settings."""
+
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent
+
+# Load .env file
+load_dotenv(BASE_DIR / ".env")
+
+# API Keys & Models
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:1.5b")
+
+# Voice
+ULTRON_VOICE = os.getenv("ULTRON_VOICE", "en-IN-PrabhatNeural")
+
+# Vision & Hardware
+CAMERA_INDEX = int(os.getenv("CAMERA_INDEX", "0"))
+VISION_ENABLED = os.getenv("VISION_ENABLED", "true").lower() == "true"
+VISION_FPS = int(os.getenv("VISION_FPS", "3"))
+
+# Paths
+MODELS_DIR = BASE_DIR / "models"
+DATA_DIR = BASE_DIR / "data"
+TOOLS_DIR = BASE_DIR / "tools" / "custom"
+STATIC_DIR = BASE_DIR / "static"
+
+for directory in (MODELS_DIR, DATA_DIR, TOOLS_DIR, STATIC_DIR):
+    directory.mkdir(parents=True, exist_ok=True)
+
+# User and Device Info
+HOST = os.getenv("HOST", "0.0.0.0")
+PORT = int(os.getenv("PORT", "8000"))
+DEVICE_NAME = os.getenv("DEVICE_NAME", "HP EliteBook 745 G2")
+USER_NAME = os.getenv("USER_NAME", "Sumit")

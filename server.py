@@ -1,0 +1,204 @@
+"""ULTRON Cross-Device Server & Real-Time Hub.
+
+Runs FastAPI with WebSockets to power:
+- Local laptop monitoring
+- Remote mobile/tablet access across home Wi-Fi
+- Live MJPEG video stream with HUD
+- Proactive spoken intervention broadcasts
+"""
+
+import asyncio
+import base64
+import json
+import uvicorn
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from typing import Dict, Any, List, Optional
+
+from config import HOST, PORT, STATIC_DIR
+from memory.db import MemoryDB
+from vision.detector import VisionDetector
+from system.activity_watcher import ActivityWatcher
+from voice.speaker import Speaker
+from core.brain import UltronBrain
+from core.guardian import UltronGuardian
+from core.self_healing import SelfHealingEngine
+
+# System Components
+db = MemoryDB()
+vision = VisionDetector()
+activity = ActivityWatcher()
+speaker = Speaker()
+brain = UltronBrain(db)
+guardian = UltronGuardian(vision, activity, brain, speaker)
+healer = SelfHealingEngine(db)
+
+# Connected WebSockets & Main Loop Reference
+active_websockets: List[WebSocket] = []
+main_loop: Optional[asyncio.AbstractEventLoop] = None
+
+
+async def broadcast_ws(payload: Dict[str, Any]):
+    dead = []
+    for ws in list(active_websockets):
+        try:
+            await ws.send_text(json.dumps(payload))
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        if ws in active_websockets:
+            active_websockets.remove(ws)
+
+
+def threadsafe_broadcast(payload: Dict[str, Any]):
+    """Thread-safe dispatch to all connected WebSockets."""
+    if main_loop and main_loop.is_running():
+        asyncio.run_coroutine_threadsafe(broadcast_ws(payload), main_loop)
+
+
+def on_guardian_intervention(reason: str, text: str):
+    """Callback when proactive guardian intervenes."""
+    threadsafe_broadcast({
+        "type": "intervention",
+        "reason": reason,
+        "text": text
+    })
+
+
+def on_speaker_audio(text: str, audio_bytes: bytes):
+    """Callback when ULTRON speaks aloud (for phone/browser audio)."""
+    b64_audio = base64.b64encode(audio_bytes).decode("utf-8")
+    threadsafe_broadcast({
+        "type": "audio_playback",
+        "text": text,
+        "audio_base64": b64_audio
+    })
+
+
+guardian.set_intervention_listener(on_guardian_intervention)
+speaker.set_on_speak_listener(on_speaker_audio)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global main_loop
+    main_loop = asyncio.get_running_loop()
+
+    print("[ULTRON] Booting autonomous subsystems...")
+    vision.start()
+    activity.start()
+    guardian.start()
+    asyncio.create_task(state_broadcast_loop())
+    yield
+    print("[ULTRON] Shutting down subsystems...")
+    guardian.stop()
+    vision.stop()
+    activity.stop()
+
+
+app = FastAPI(title="ULTRON Companion Core", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+async def state_broadcast_loop():
+    """Continuously broadcasts live sensory state over WebSockets every 1.5s."""
+    while True:
+        await asyncio.sleep(1.5)
+        if active_websockets:
+            payload = {
+                "type": "state_update",
+                "vision": vision.get_state(),
+                "activity": activity.get_state(),
+            }
+            await broadcast_ws(payload)
+
+
+@app.get("/", response_class=HTMLResponse)
+async def get_index():
+    with open(STATIC_DIR / "index.html", "r", encoding="utf-8") as f:
+        return f.read()
+
+
+@app.get("/video_feed")
+async def video_feed():
+    """MJPEG streaming route for live webcam preview."""
+    async def frame_generator():
+        while True:
+            jpeg_bytes = vision.get_jpeg()
+            if jpeg_bytes:
+                yield (b"--frame\r\n"
+                       b"Content-Type: image/jpeg\r\n\r\n" + jpeg_bytes + b"\r\n")
+            await asyncio.sleep(0.3)
+
+    return StreamingResponse(
+        frame_generator(),
+        media_type="multipart/x-mixed-replace; boundary=frame"
+    )
+
+
+class ChatRequest(BaseModel):
+    message: str
+
+
+@app.post("/api/chat")
+async def chat_endpoint(req: ChatRequest):
+    v_state = vision.get_state()
+    a_state = activity.get_state()
+
+    result = brain.generate_chat_response(
+        user_message=req.message,
+        vision_state=v_state,
+        activity_state=a_state
+    )
+
+    # Speak response through speaker asynchronously
+    speaker.speak(result["reply"], block=False)
+
+    return result
+
+
+class SessionRequest(BaseModel):
+    active: bool
+    subject: str = "Core Focus"
+
+
+@app.post("/api/session")
+async def session_endpoint(req: SessionRequest):
+    if req.active:
+        guardian.start_study_session(req.subject)
+    else:
+        guardian.stop_study_session()
+    return {"status": "ok", "active": req.active, "subject": req.subject}
+
+
+@app.get("/api/status")
+async def status_endpoint():
+    return {
+        "vision": vision.get_state(),
+        "activity": activity.get_state(),
+        "habits": db.get_all_habits(),
+    }
+
+
+@app.get("/api/tools")
+async def tools_endpoint():
+    return db.list_tools()
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket):
+    await ws.accept()
+    active_websockets.append(ws)
+    try:
+        while True:
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        if ws in active_websockets:
+            active_websockets.remove(ws)
+
+
+if __name__ == "__main__":
+    uvicorn.run("server:app", host=HOST, port=PORT, reload=False, log_level="info")
