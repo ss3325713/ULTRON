@@ -129,13 +129,18 @@ async def video_feed():
         while True:
             jpeg_bytes = vision.get_jpeg()
             if jpeg_bytes:
-                yield (b"--frame\r\n"
-                       b"Content-Type: image/jpeg\r\n\r\n" + jpeg_bytes + b"\r\n")
-            await asyncio.sleep(0.3)
+                yield (
+                    b"--frame\r\n"
+                    b"Content-Type: image/jpeg\r\n"
+                    b"Content-Length: " + str(len(jpeg_bytes)).encode() + b"\r\n\r\n" +
+                    jpeg_bytes + b"\r\n"
+                )
+            await asyncio.sleep(0.15)
 
     return StreamingResponse(
         frame_generator(),
-        media_type="multipart/x-mixed-replace; boundary=frame"
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"}
     )
 
 
