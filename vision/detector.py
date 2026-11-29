@@ -149,13 +149,13 @@ class VisionDetector:
             if self.yolo_net is not None and frame_counter % 4 == 0:
                 yolo_cached_detections = self._run_yolo(frame)
 
-            # Compute Fatigue Level
+            # Compute Fatigue Level (generous thresholds to prevent false alarms)
             fatigue = "normal"
             if face_detected and self.eyes_closed_since:
                 closed_sec = now - self.eyes_closed_since
-                if closed_sec > 6.0:
+                if closed_sec > 40.0:
                     fatigue = "sleeping"
-                elif closed_sec > 2.5:
+                elif closed_sec > 15.0:
                     fatigue = "drowsy"
 
             # Compute Distraction

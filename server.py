@@ -174,12 +174,34 @@ async def session_endpoint(req: SessionRequest):
     return {"status": "ok", "active": req.active, "subject": req.subject}
 
 
+class VoiceAlertsRequest(BaseModel):
+    enabled: bool
+
+
+@app.post("/api/settings/alerts")
+async def alerts_endpoint(req: VoiceAlertsRequest):
+    guardian.set_voice_alerts(req.enabled)
+    return {"status": "ok", "voice_alerts_enabled": req.enabled}
+
+
+class VoiceSelectRequest(BaseModel):
+    voice: str
+
+
+@app.post("/api/settings/voice")
+async def voice_endpoint(req: VoiceSelectRequest):
+    speaker.set_voice(req.voice)
+    return {"status": "ok", "current_voice": req.voice}
+
+
 @app.get("/api/status")
 async def status_endpoint():
     return {
         "vision": vision.get_state(),
         "activity": activity.get_state(),
         "habits": db.get_all_habits(),
+        "voice_alerts_enabled": guardian.voice_alerts_enabled,
+        "current_voice": speaker.voice,
     }
 
 
