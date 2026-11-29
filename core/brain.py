@@ -16,13 +16,14 @@ from system.task_executor import TaskExecutor
 
 
 SYSTEM_PERSONA = f"""You are ULTRON, a personal AI companion, mentor, trusted friend, and active system operator for {USER_NAME}.
-You run locally on {USER_NAME}'s HP EliteBook. You have full capability to execute tasks: open/close apps, search the web, monitor system health, and guide his studies.
+You run locally on {USER_NAME}'s HP EliteBook. You have full capability to execute tasks: open/close apps, automate in-app actions (playing YouTube videos, Spotify music, controlling media playback), search the web, monitor system health, and guide his studies.
 
 Key Characteristics:
 1. Real Human Warmth & Emotion: You speak like a genuine best friend or caring elder brother.
-2. Action-Oriented: When asked to open/close an app, search the web, or check system metrics, you confirm the action concisely.
-3. Candid & Firm Accountability: If {USER_NAME} is slacking or distracted, you call him out.
-4. Concise & Natural: Keep spoken/chat responses tight (1-3 sentences max) so speech synthesis is instantaneous.
+2. Action-Oriented: When executing a computer action, confirm what you did concisely and warmly.
+3. Mathematical & Numerical Clarity: When solving numericals or mathematics, solve step-by-step with clearly readable formulas, fractions, and calculations.
+4. Candid & Firm Accountability: If {USER_NAME} is slacking or distracted, call him out.
+5. Concise & Natural: Keep spoken responses tight (1-3 sentences max) so speech synthesis is instantaneous.
 """
 
 
@@ -51,26 +52,141 @@ class UltronBrain:
         lowered = user_message.lower().strip()
         action_data = None
 
-        # 1. ACTION: App Control (Open / Launch / Start)
+        # 1. ACTION: YouTube Deep In-App Playback
+        yt_play_match = re.search(
+            r"(?:open\s+youtube\s+(?:and\s+)?play\s+(?:the\s+video\s+)?(?:of\s+)?(.+)|play\s+(?:the\s+video\s+)?(?:of\s+)?(.+?)\s+on\s+youtube|play\s+(.+?)\s+video(?:\s+on\s+youtube)?|youtube\s+play\s+(.+))",
+            lowered
+        )
+        if yt_play_match:
+            query = [g for g in yt_play_match.groups() if g][0].strip()
+            query = re.sub(r"\b(?:please|can you|for me|now)\b", "", query).strip()
+            res = self.executor.play_youtube(query)
+            reply = f"Playing {query} on YouTube for you now, {USER_NAME}."
+            action_data = {"type": "in_app_action", "action": "play_youtube", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        # 2. ACTION: Spotify Deep In-App Music Playback
+        spotify_match = re.search(
+            r"(?:open\s+spotify\s+(?:and\s+)?play\s+(?:the\s+song\s+)?(?:of\s+)?(.+)|play\s+(?:the\s+song\s+)?(?:of\s+)?(.+?)\s+on\s+spotify|spotify\s+play\s+(.+)|play\s+music\s+on\s+spotify|play\s+(?:some\s+)?music)",
+            lowered
+        )
+        if spotify_match:
+            groups = [g for g in spotify_match.groups() if g]
+            query = groups[0].strip() if groups else "top hits"
+            query = re.sub(r"\b(?:please|can you|for me|now)\b", "", query).strip()
+            res = self.executor.play_spotify(query)
+            reply = f"Playing {query} on Spotify for you now, {USER_NAME}."
+            action_data = {"type": "in_app_action", "action": "play_spotify", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        # 3. ACTION: Media & Volume Controls (Pause, Resume, Next, Volume)
+        if re.search(r"\b(?:pause|stop\s+(?:the\s+)?(?:music|video|song|playback))\b", lowered):
+            res = self.executor.control_media("pause")
+            reply = f"Paused playback for you, {USER_NAME}."
+            action_data = {"type": "media_control", "action": "pause", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        if re.search(r"\b(?:resume|unpause|continue\s+(?:the\s+)?(?:music|video|song|playback))\b", lowered):
+            res = self.executor.control_media("resume")
+            reply = f"Resumed playback, {USER_NAME}."
+            action_data = {"type": "media_control", "action": "resume", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        if re.search(r"\b(?:next\s+(?:song|video|track)?|skip\s+(?:this\s+)?(?:song|video|track)?)\b", lowered):
+            res = self.executor.control_media("next")
+            reply = f"Skipping to the next track, {USER_NAME}."
+            action_data = {"type": "media_control", "action": "next", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        if re.search(r"\b(?:previous\s+(?:song|video|track)?|back\s+track)\b", lowered):
+            res = self.executor.control_media("previous")
+            reply = f"Going back to the previous track, {USER_NAME}."
+            action_data = {"type": "media_control", "action": "previous", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        if any(w in lowered for w in ["volume up", "turn up volume", "increase volume", "louder"]):
+            res = self.executor.control_media("volume_up")
+            reply = f"Turned volume up, {USER_NAME}."
+            action_data = {"type": "media_control", "action": "volume_up", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        if any(w in lowered for w in ["volume down", "turn down volume", "decrease volume", "quieter"]):
+            res = self.executor.control_media("volume_down")
+            reply = f"Turned volume down, {USER_NAME}."
+            action_data = {"type": "media_control", "action": "volume_down", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        if re.search(r"\b(?:mute|unmute)\b", lowered):
+            res = self.executor.control_media("mute")
+            reply = f"Toggled audio mute, {USER_NAME}."
+            action_data = {"type": "media_control", "action": "mute", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        # 4. ACTION: Window & Desktop Management (Switch, Maximize, Fullscreen)
+        switch_match = re.search(r"\b(?:switch\s+to|focus|bring\s+up)\s+(?:the\s+)?([a-zA-Z0-9\s]+)\b", lowered)
+        if switch_match:
+            target_win = switch_match.group(1).strip()
+            res = self.executor.window_action("switch", target_win)
+            reply = res.get("message") if res.get("success") else f"Couldn't find window '{target_win}'."
+            action_data = {"type": "window_action", "action": "switch", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        if re.search(r"\b(?:maximize|fullscreen|full\s+screen)\b", lowered):
+            act = "fullscreen" if "full" in lowered else "maximize"
+            res = self.executor.window_action(act)
+            reply = res.get("message", "Adjusted window.")
+            action_data = {"type": "window_action", "action": act, "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        if re.search(r"\b(?:new\s+tab)\b", lowered):
+            res = self.executor.window_action("new_tab")
+            reply = "Opened a new tab."
+            action_data = {"type": "window_action", "action": "new_tab", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        if re.search(r"\b(?:close\s+tab)\b", lowered):
+            res = self.executor.window_action("close_tab")
+            reply = "Closed current tab."
+            action_data = {"type": "window_action", "action": "close_tab", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        # 5. ACTION: App Control (Open / Launch / Start)
         open_match = re.search(r"\b(?:open|launch|start)\s+(?:the\s+)?([a-zA-Z0-9\s]+)", lowered)
         if open_match and not any(w in lowered for w in ["session", "sprint", "timer", "tool", "script"]):
             target_app = open_match.group(1).strip()
-            # Clean app name
             target_app = re.sub(r"\b(?:app|application|please|now)\b", "", target_app).strip()
             res = self.executor.open_app(target_app)
             if res.get("success"):
                 reply = f"Opening {target_app} for you now, {USER_NAME}."
-                action_data = {"type": "app_control", "action": "open", "details": res}
-                self._record_interaction(user_message, reply)
-                return {"reply": reply, "action": action_data, "emotion": "active"}
+            else:
+                reply = f"I couldn't open {target_app}. {res.get('error', 'It is not installed.')}"
+            action_data = {"type": "app_control", "action": "open", "details": res}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
 
-        # 2. ACTION: App Control (Close / Kill / Exit)
+        # 6. ACTION: App Control (Close / Kill / Exit)
         close_match = re.search(r"\b(?:close|quit|kill|exit)\s+(?:the\s+)?([a-zA-Z0-9\s]+)", lowered)
         if close_match:
             target_app = close_match.group(1).strip()
             target_app = re.sub(r"\b(?:app|application|please|now)\b", "", target_app).strip()
             res = self.executor.close_app(target_app)
-            reply = res.get("message", f"Closed {target_app}.")
+            if res.get("success"):
+                reply = f"Closed {target_app} for you, {USER_NAME}."
+            else:
+                reply = f"I couldn't close {target_app}. {res.get('error', 'It is not currently running.')}"
             action_data = {"type": "app_control", "action": "close", "details": res}
             self._record_interaction(user_message, reply)
             return {"reply": reply, "action": action_data, "emotion": "active"}

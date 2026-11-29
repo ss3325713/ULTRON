@@ -8,7 +8,8 @@ This registry tracks every system update with its **Unique Number**, **Name**, *
 
 | Update Number | Update Name | Git Tag / Commit | Timestamp | Description | Rollback Command |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **UPDATE-000** | `Baseline (Pre-Expansion System State)` | `update-000` (`a094c16`) | 2026-11-29 22:19 | Restored system state prior to the Advanced Multi-Agent expansion. Contains original dual-engine Brain, TaskExecutor, Vision Perception, and original 3D Reactive Voice Sphere. | `git reset --hard update-000` |
+| **UPDATE-000** | `Baseline (Pre-Expansion System State)` | `update-000` (`502ce8c`) | 2026-11-29 22:19 | Restored system state prior to the Advanced Multi-Agent expansion. Contains original dual-engine Brain, TaskExecutor, Vision Perception, and original 3D Reactive Voice Sphere. | `git reset --hard update-000` |
+| **UPDATE-001** | `Deep In-App Desktop Automation & Silent Continuous Voice Mic` | `update-001` (`b48c7ec`) | 2026-11-30 00:58 | Deep computer control (zero-click YouTube video resolution and autoplay, Spotify music playback, media & volume controls, window management) and silent continuous microphone listening with zero activation ticks and barge-in speech interruption. | `git reset --hard update-001` |
 
 ---
 

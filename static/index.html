@@ -493,11 +493,7 @@
             isUltronSpeaking = true;
             updateSphereState("speaking");
 
-            // Stop mic recognition immediately while Ultron speaks
-            if (liveRecognition) {
-                try { liveRecognition.stop(); } catch(e) {}
-            }
-
+            // Mic recognition remains active continuously in background (no tick sounds)
             const audio = document.getElementById('ultron-audio');
             audio.src = 'data:audio/mp3;base64,' + base64;
             const indicator = document.getElementById('audio-indicator');
@@ -507,18 +503,15 @@
 
             audio.onended = () => {
                 indicator.classList.add('hidden');
-                // 600ms buffer for room sound to settle
+                // Brief pause for speaker echo to dissipate before accepting input
                 setTimeout(() => {
                     isUltronSpeaking = false;
                     if (isLiveVoiceActive) {
                         updateSphereState("listening");
-                        if (liveRecognition) {
-                            try { liveRecognition.start(); } catch(e) {}
-                        }
                     } else {
                         updateSphereState("idle");
                     }
-                }, 600);
+                }, 200);
             };
         }
 
@@ -603,9 +596,23 @@
             liveRecognition.lang = 'en-US';
 
             liveRecognition.onresult = (e) => {
-                if (isUltronSpeaking) return;
                 const lastIdx = e.results.length - 1;
                 const transcript = e.results[lastIdx][0].transcript.trim();
+
+                if (isUltronSpeaking) {
+                    // Check if user is interrupting Ultron
+                    const lowered = transcript.toLowerCase();
+                    if (lowered.includes("stop") || lowered.includes("quiet") || lowered.includes("shut up") || lowered.includes("wait") || lowered.includes("hold on")) {
+                        const audio = document.getElementById('ultron-audio');
+                        if (audio) {
+                            audio.pause();
+                            audio.currentTime = 0;
+                        }
+                        isUltronSpeaking = false;
+                        updateSphereState("listening");
+                    }
+                    return; // Suppress echo of Ultron's own speech
+                }
 
                 // If user is actively speaking, morph sphere with sound excitation
                 userVoiceEnergy = 0.8;
@@ -622,15 +629,15 @@
             };
 
             liveRecognition.onerror = (e) => {
-                if (isLiveVoiceActive && !isUltronSpeaking) {
+                if (isLiveVoiceActive) {
                     setTimeout(() => {
                         try { liveRecognition.start(); } catch(err) {}
-                    }, 800);
+                    }, 500);
                 }
             };
 
             liveRecognition.onend = () => {
-                if (isLiveVoiceActive && !isUltronSpeaking) {
+                if (isLiveVoiceActive) {
                     try { liveRecognition.start(); } catch(e) {}
                 }
             };
@@ -746,29 +753,37 @@
                 return;
             }
 
-            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-            singleRecognition = new SpeechRec();
-            singleRecognition.continuous = false;
-            singleRecognition.interimResults = false;
-            singleRecognition.lang = 'en-US';
+            if (isLiveVoiceActive) {
+                return; // Already continuously listening in live mode
+            }
 
-            const micBtn = document.getElementById('mic-btn');
+            if (!singleRecognition) {
+                const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+                singleRecognition = new SpeechRec();
+                singleRecognition.continuous = false;
+                singleRecognition.interimResults = false;
+                singleRecognition.lang = 'en-US';
 
-            singleRecognition.onstart = () => {
-                micBtn.className = 'w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center animate-pulse';
-            };
+                const micBtn = document.getElementById('mic-btn');
 
-            singleRecognition.onresult = (e) => {
-                const transcript = e.results[0][0].transcript;
-                document.getElementById('user-input').value = transcript;
-                sendMessage(null);
-            };
+                singleRecognition.onstart = () => {
+                    micBtn.className = 'w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center animate-pulse';
+                };
 
-            singleRecognition.onend = () => {
-                micBtn.className = 'w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-center text-slate-300';
-            };
+                singleRecognition.onresult = (e) => {
+                    const transcript = e.results[0][0].transcript;
+                    document.getElementById('user-input').value = transcript;
+                    sendMessage(null);
+                };
 
-            singleRecognition.start();
+                singleRecognition.onend = () => {
+                    micBtn.className = 'w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-center text-slate-300';
+                };
+            }
+
+            try {
+                singleRecognition.start();
+            } catch(e) {}
         }
 
         function clearChat() {
