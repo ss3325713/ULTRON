@@ -71,6 +71,7 @@ class VisionDetector:
     def start(self):
         if self.running:
             return
+        cv2.setNumThreads(1)
         self.running = True
         self.thread = threading.Thread(target=self._run_loop, daemon=True)
         self.thread.start()
@@ -145,8 +146,8 @@ class VisionDetector:
                 else:
                     self.eyes_closed_since = None
 
-            # 2. YOLO object detection periodically (every 4 frames = ~1 sec)
-            if self.yolo_net is not None and frame_counter % 4 == 0:
+            # 2. YOLO object detection periodically (every 18 frames = ~6 sec)
+            if self.yolo_net is not None and frame_counter % 18 == 0:
                 yolo_cached_detections = self._run_yolo(frame)
 
             # Compute Fatigue Level (generous thresholds to prevent false alarms)

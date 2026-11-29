@@ -1,8 +1,17 @@
-"""ULTRON System Entrypoint and Subsystem Launcher."""
+"""ULTRON Subsystem Orchestrator & Dual Server (HTTPS + HTTP).
 
+Runs both:
+- HTTPS on Port 8443 (Secure TLS/WSS)
+- HTTP on Port 8080 (Accessible, zero ERR_EMPTY_RESPONSE)
+"""
+
+import asyncio
 import socket
 import uvicorn
-from config import HOST, PORT, USER_NAME, DEVICE_NAME
+from config import HOST, USER_NAME, DEVICE_NAME, SSL_ENABLED, SSL_CERT_PATH, SSL_KEY_PATH
+
+HTTP_PORT = 8080
+HTTPS_PORT = 8443
 
 
 def get_local_ip() -> str:
@@ -18,35 +27,56 @@ def get_local_ip() -> str:
 
 def print_banner():
     local_ip = get_local_ip()
-    scheme = "https" if SSL_ENABLED and SSL_CERT_PATH.exists() else "http"
-    print("=" * 65)
+    print("=" * 68)
     print("      ██╗   ██╗██╗  ████████╗██████╗  ██████╗ ███╗   ██╗")
     print("      ██║   ██║██║  ╚══██╔══╝██╔══██╗██╔═══██╗████╗  ██║")
     print("      ██║   ██║██║     ██║   ██████╔╝██║   ██║██╔██╗ ██║")
     print("      ██║   ██║██║     ██║   ██╔══██╗██║   ██║██║╚██╗██║")
     print("      ╚██████╔╝███████╗██║   ██║  ██║╚██████╔╝██║ ╚████║")
     print("       ╚═════╝ ╚══════╝╚═╝   ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═══╝")
-    print("=" * 65)
-    print(f"  Device:     {DEVICE_NAME}")
-    print(f"  Companion:  {USER_NAME}")
-    print(f"  Security:   {'TLS / HTTPS / WSS (Secure)' if scheme == 'https' else 'Insecure HTTP'}")
-    print(f"  Local Web:  {scheme}://localhost:{PORT}")
-    print(f"  Mobile/LAN: {scheme}://{local_ip}:{PORT}")
-    print("  Subsystems: Vision (Camera 0), Activity Watcher, Brain, Speaker")
-    print("=" * 65)
-    print("\n[ULTRON] Starting secure server... Open the URL on your laptop or phone!\n")
+    print("=" * 68)
+    print(f"  Device:         {DEVICE_NAME}")
+    print(f"  Companion:      {USER_NAME}")
+    print(f"  [1] Secure TLS: https://localhost:{HTTPS_PORT}  (or https://{local_ip}:{HTTPS_PORT})")
+    print(f"  [2] Plain HTTP: http://localhost:{HTTP_PORT}   (or http://{local_ip}:{HTTP_PORT})")
+    print("  Subsystems:     Vision (Camera 0), Activity Watcher, Brain, Speaker")
+    print("=" * 68)
+    print("\n[ULTRON] Starting dual servers... Both HTTP and HTTPS are active!\n")
+
+
+async def run_dual_servers():
+    print_banner()
+
+    servers = []
+
+    # 1. Plain HTTP on port 8080 (always accessible, zero connection drops)
+    http_config = uvicorn.Config(
+        "server:app",
+        host=HOST,
+        port=HTTP_PORT,
+        log_level="info",
+        access_log=False
+    )
+    servers.append(uvicorn.Server(http_config).serve())
+
+    # 2. Secure HTTPS on port 8443
+    if SSL_ENABLED and SSL_CERT_PATH.exists() and SSL_KEY_PATH.exists():
+        https_config = uvicorn.Config(
+            "server:app",
+            host=HOST,
+            port=HTTPS_PORT,
+            ssl_keyfile=str(SSL_KEY_PATH),
+            ssl_certfile=str(SSL_CERT_PATH),
+            log_level="info",
+            access_log=False
+        )
+        servers.append(uvicorn.Server(https_config).serve())
+
+    await asyncio.gather(*servers)
 
 
 if __name__ == "__main__":
-    from config import SSL_ENABLED, SSL_CERT_PATH, SSL_KEY_PATH
-
-    print_banner()
-
-    ssl_kwargs = {}
-    if SSL_ENABLED and SSL_CERT_PATH.exists() and SSL_KEY_PATH.exists():
-        ssl_kwargs = {
-            "ssl_keyfile": str(SSL_KEY_PATH),
-            "ssl_certfile": str(SSL_CERT_PATH)
-        }
-
-    uvicorn.run("server:app", host=HOST, port=PORT, reload=False, log_level="info", **ssl_kwargs)
+    try:
+        asyncio.run(run_dual_servers())
+    except KeyboardInterrupt:
+        print("\n[ULTRON] Stopped by user.")
