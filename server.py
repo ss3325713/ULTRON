@@ -223,4 +223,11 @@ async def websocket_endpoint(ws: WebSocket):
 
 
 if __name__ == "__main__":
-    uvicorn.run("server:app", host=HOST, port=PORT, reload=False, log_level="info")
+    from config import SSL_ENABLED, SSL_CERT_PATH, SSL_KEY_PATH
+    ssl_kwargs = {}
+    if SSL_ENABLED and SSL_CERT_PATH.exists() and SSL_KEY_PATH.exists():
+        ssl_kwargs = {
+            "ssl_keyfile": str(SSL_KEY_PATH),
+            "ssl_certfile": str(SSL_CERT_PATH)
+        }
+    uvicorn.run("server:app", host=HOST, port=PORT, reload=False, log_level="info", **ssl_kwargs)
