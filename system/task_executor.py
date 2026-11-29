@@ -147,6 +147,7 @@ class TaskExecutor:
 
         video_id = None
         target_url = None
+        duration_sec = 210
 
         try:
             url = f"https://www.youtube.com/results?search_query={urllib.parse.quote(search_query)}"
@@ -161,6 +162,19 @@ class TaskExecutor:
             if vids:
                 video_id = vids[0]
                 target_url = f"https://www.youtube.com/watch?v={video_id}&autoplay=1"
+                # Quick fetch of video duration
+                try:
+                    w_req = urllib.request.Request(
+                        f"https://www.youtube.com/watch?v={video_id}",
+                        headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"}
+                    )
+                    with urllib.request.urlopen(w_req, timeout=3) as w_resp:
+                        w_html = w_resp.read().decode("utf-8", errors="ignore")
+                    sec_match = re.findall(r'"lengthSeconds":"(\d+)"', w_html)
+                    if sec_match:
+                        duration_sec = int(sec_match[0])
+                except Exception:
+                    pass
         except Exception as e:
             print(f"[TaskExecutor] YouTube scraping warning: {e}")
 
@@ -194,6 +208,7 @@ class TaskExecutor:
             "action": "play_youtube",
             "query": search_query,
             "video_id": video_id,
+            "duration_sec": duration_sec,
             "url": target_url,
             "message": f"Playing '{search_query}' on YouTube."
         }

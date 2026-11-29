@@ -33,6 +33,7 @@ vision = VisionDetector()
 activity = ActivityWatcher()
 speaker = Speaker()
 brain = UltronBrain(db)
+brain.scheduler.set_dependencies(brain.executor, speaker)
 guardian = UltronGuardian(vision, activity, brain, speaker)
 healer = SelfHealingEngine(db)
 

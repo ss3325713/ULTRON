@@ -13,6 +13,7 @@ from memory.db import MemoryDB
 from memory.learner import ActivityLearner
 from core.tool_builder import ToolBuilder
 from system.task_executor import TaskExecutor
+from system.scheduler import TaskScheduler, parse_duration_seconds
 
 
 SYSTEM_PERSONA = f"""You are ULTRON, a personal AI companion, mentor, trusted friend, and active system operator for {USER_NAME}.
@@ -33,6 +34,7 @@ class UltronBrain:
         self.learner = ActivityLearner(self.db)
         self.tool_builder = ToolBuilder(self.db)
         self.executor = TaskExecutor()
+        self.scheduler = TaskScheduler(task_executor=self.executor)
         self.api_key = GEMINI_API_KEY
         self.model = GEMINI_MODEL
         self.client = None
@@ -51,6 +53,205 @@ class UltronBrain:
         """Generates conversational response and executes desktop actions & web searches."""
         lowered = user_message.lower().strip()
         action_data = None
+
+        # ----------------------------------------------------
+        # TASK SCHEDULER & EVENT-DRIVEN AUTOMATION INTENTS
+        # ----------------------------------------------------
+
+        # A. Cancel Scheduled Tasks
+        cancel_sched = re.search(r"\b(?:cancel|abort|stop)\s+(?:the\s+)?(?:scheduled\s+)?(shutdown|turn\s+off|poweroff|sleep|lock|task|tasks|all|everything)\b", lowered)
+        if cancel_sched:
+            target_kw = cancel_sched.group(1).strip()
+            cancelled = self.scheduler.cancel_task(target_kw)
+            if cancelled:
+                reply = f"I've cancelled your scheduled task, {USER_NAME}."
+            else:
+                reply = f"There are no active scheduled tasks matching '{target_kw}' to cancel, {USER_NAME}."
+            action_data = {"type": "scheduler", "action": "cancel", "target": target_kw, "success": cancelled}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        # B. List Scheduled Tasks
+        if re.search(r"\b(?:what\s+tasks?\s+are\s+scheduled|list\s+(?:all\s+)?scheduled\s+tasks?|any\s+scheduled\s+tasks?|show\s+scheduled\s+tasks?)\b", lowered):
+            pending = self.scheduler.get_pending_tasks()
+            if not pending:
+                reply = f"You don't have any scheduled tasks pending right now, {USER_NAME}."
+            else:
+                task_items = [f"{t['name']} ({'in ' + t['remaining_formatted'] if not t['condition'] else 'after media'})" for t in pending]
+                reply = f"You have {len(pending)} scheduled task{'s' if len(pending) > 1 else ''}: {', '.join(task_items)}."
+            action_data = {"type": "scheduler", "action": "list", "tasks": pending}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "informative"}
+
+        # C. Compound: Play Media AND Schedule Post-Playback Action
+        # e.g. "play faded and turn off the computer after the song is played"
+        compound_play = re.search(
+            r"^(play\s+.+?)\s+and\s+(turn\s+off\s+.*|shut\s+down\s+.*|sleep\s+.*|lock\s+.*|close\s+.*)",
+            lowered
+        )
+        post_media_only = re.search(
+            r"\b(turn\s+off\s+.*|shut\s+down\s+.*|sleep\s+.*|lock\s+.*|close\s+.*)\s+(?:after|when)\s+(?:the|this)?\s*(?:song|video|track|music)",
+            lowered
+        )
+
+        if compound_play or post_media_only:
+            play_res = None
+            song_name = "the song"
+            action_str = compound_play.group(2) if compound_play else post_media_only.group(1)
+
+            if compound_play:
+                play_str = compound_play.group(1)
+                q_match = re.search(r"^play\s+(?:the\s+video\s+of|the\s+song\s+of|video\s+of|song\s+of)?\s*(.+?)(?:\s+on\s+(?:youtube|spotify))?$", play_str)
+                query = q_match.group(1).strip() if q_match else play_str.replace("play", "").strip()
+                query = re.sub(r"\b(?:please|can you|for me|now)\b", "", query).strip()
+                song_name = query
+
+                if "spotify" in play_str:
+                    play_res = self.executor.play_spotify(query)
+                else:
+                    play_res = self.executor.play_youtube(query)
+
+            # Determine post-media action
+            action_type = "shutdown"
+            target_entity = None
+            act_name = "Turn off computer"
+
+            if any(w in action_str for w in ["sleep", "suspend"]):
+                action_type = "sleep"
+                act_name = "Sleep computer"
+            elif any(w in action_str for w in ["lock"]):
+                action_type = "lock"
+                act_name = "Lock screen"
+            elif any(w in action_str for w in ["close"]):
+                action_type = "close_app"
+                m_app = re.search(r"close\s+(?:the\s+)?([a-zA-Z0-9]+)", action_str)
+                target_entity = m_app.group(1) if m_app else "chrome"
+                act_name = f"Close {target_entity}"
+
+            duration_sec = play_res.get("duration_sec", 210) if play_res else 210
+            sched_task = self.scheduler.schedule_after_media(
+                name=act_name,
+                action_type=action_type,
+                target=target_entity,
+                duration_sec=duration_sec
+            )
+
+            act_text = "turn off" if ("turn off" in act_name.lower() or "shutdown" in act_name.lower()) else act_name.lower()
+            if compound_play:
+                reply = f"Playing {song_name} for you, and I've scheduled your computer to {act_text} right after the song finishes, {USER_NAME}."
+            else:
+                reply = f"I've scheduled your computer to {act_text} right after the song finishes, {USER_NAME}."
+
+            action_data = {
+                "type": "scheduler",
+                "action": "post_media_schedule",
+                "media_details": play_res,
+                "scheduled_task": sched_task.id
+            }
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        # D. Time-Delayed Scheduled Tasks (Any Task with Delay)
+        # e.g. "turn off the computer after 5 minutes", "close chrome in 10 mins", "remind me to call mom in 15 mins"
+        delay_seconds = parse_duration_seconds(lowered)
+        is_delayed_request = delay_seconds is not None and any(w in lowered for w in ["after", "in", "schedule", "remind", "later", "timer"])
+
+        if is_delayed_request and delay_seconds is not None:
+            time_str = f"{delay_seconds // 60} minutes" if delay_seconds >= 60 else f"{delay_seconds} seconds"
+
+            # 1. Power Actions
+            if any(w in lowered for w in ["turn off", "shut down", "power off", "shutdown", "poweroff"]):
+                sched_task = self.scheduler.schedule_delay(
+                    name="Turn off computer",
+                    delay_seconds=delay_seconds,
+                    action_type="shutdown"
+                )
+                reply = f"I've scheduled your computer to turn off in {time_str}, {USER_NAME}."
+                action_data = {"type": "scheduler", "action": "delay", "task": sched_task.id}
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": action_data, "emotion": "active"}
+
+            if any(w in lowered for w in ["sleep", "suspend"]):
+                sched_task = self.scheduler.schedule_delay(
+                    name="Sleep computer",
+                    delay_seconds=delay_seconds,
+                    action_type="sleep"
+                )
+                reply = f"I've scheduled your computer to sleep in {time_str}, {USER_NAME}."
+                action_data = {"type": "scheduler", "action": "delay", "task": sched_task.id}
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": action_data, "emotion": "active"}
+
+            if any(w in lowered for w in ["lock screen", "lock the screen", "lock session"]):
+                sched_task = self.scheduler.schedule_delay(
+                    name="Lock screen",
+                    delay_seconds=delay_seconds,
+                    action_type="lock"
+                )
+                reply = f"I've scheduled the screen to lock in {time_str}, {USER_NAME}."
+                action_data = {"type": "scheduler", "action": "delay", "task": sched_task.id}
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": action_data, "emotion": "active"}
+
+            # 2. Close App Delayed
+            close_app_m = re.search(r"\bclose\s+(?:the\s+)?([a-zA-Z0-9\s]+?)\s+(?:in|after)\s+\d+", lowered)
+            if close_app_m:
+                tgt = close_app_m.group(1).strip()
+                sched_task = self.scheduler.schedule_delay(
+                    name=f"Close {tgt}",
+                    delay_seconds=delay_seconds,
+                    action_type="close_app",
+                    target=tgt
+                )
+                reply = f"I've scheduled {tgt} to close in {time_str}, {USER_NAME}."
+                action_data = {"type": "scheduler", "action": "delay", "task": sched_task.id}
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": action_data, "emotion": "active"}
+
+            # 3. Open App Delayed
+            open_app_m = re.search(r"\b(?:open|launch)\s+(?:the\s+)?([a-zA-Z0-9\s]+?)\s+(?:in|after)\s+\d+", lowered)
+            if open_app_m:
+                tgt = open_app_m.group(1).strip()
+                sched_task = self.scheduler.schedule_delay(
+                    name=f"Open {tgt}",
+                    delay_seconds=delay_seconds,
+                    action_type="open_app",
+                    target=tgt
+                )
+                reply = f"I've scheduled {tgt} to open in {time_str}, {USER_NAME}."
+                action_data = {"type": "scheduler", "action": "delay", "task": sched_task.id}
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": action_data, "emotion": "active"}
+
+            # 4. Spoken Reminder Delayed
+            rem_m = re.search(r"remind\s+(?:me\s+)?(?:to\s+)?(.+?)\s+(?:in|after)\s+\d+", lowered)
+            if rem_m or "remind" in lowered:
+                rem_text = rem_m.group(1).strip() if rem_m else "take a break"
+                sched_task = self.scheduler.schedule_delay(
+                    name=f"Reminder: {rem_text}",
+                    delay_seconds=delay_seconds,
+                    action_type="reminder",
+                    target=rem_text
+                )
+                reply = f"I'll remind you to {rem_text} in {time_str}, {USER_NAME}."
+                action_data = {"type": "scheduler", "action": "delay", "task": sched_task.id}
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": action_data, "emotion": "active"}
+
+            # 5. Arbitrary Ultron Command Delayed
+            clean_cmd = re.sub(r"\b(?:in|after)\s+\d+(?:\.\d+)?\s*(?:second|sec|minute|min|hour|hr)s?\b", "", lowered).strip()
+            clean_cmd = re.sub(r"^(?:please|can you|schedule)?\s*", "", clean_cmd).strip()
+            if clean_cmd:
+                sched_task = self.scheduler.schedule_delay(
+                    name=f"Execute: {clean_cmd}",
+                    delay_seconds=delay_seconds,
+                    action_type="custom_command",
+                    callback=lambda cmd=clean_cmd: self.generate_chat_response(cmd)
+                )
+                reply = f"I've scheduled that task to run in {time_str}, {USER_NAME}."
+                action_data = {"type": "scheduler", "action": "delay", "task": sched_task.id}
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": action_data, "emotion": "active"}
 
         # 1. ACTION: YouTube Deep In-App Playback
         yt_play_match = re.search(

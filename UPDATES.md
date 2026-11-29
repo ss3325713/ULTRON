@@ -9,7 +9,8 @@ This registry tracks every system update with its **Unique Number**, **Name**, *
 | Update Number | Update Name | Git Tag / Commit | Timestamp | Description | Rollback Command |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **UPDATE-000** | `Baseline (Pre-Expansion System State)` | `update-000` (`502ce8c`) | 2026-11-29 22:19 | Restored system state prior to the Advanced Multi-Agent expansion. Contains original dual-engine Brain, TaskExecutor, Vision Perception, and original 3D Reactive Voice Sphere. | `git reset --hard update-000` |
-| **UPDATE-001** | `Deep In-App Desktop Automation & Silent Continuous Voice Mic` | `update-001` (`b48c7ec`) | 2026-11-30 00:58 | Deep computer control (zero-click YouTube video resolution and autoplay, Spotify music playback, media & volume controls, window management) and silent continuous microphone listening with zero activation ticks and barge-in speech interruption. | `git reset --hard update-001` |
+| **UPDATE-001** | `Deep In-App Desktop Automation & Silent Continuous Voice Mic` | `update-001` (`c91baff`) | 2026-11-30 00:58 | Deep computer control (zero-click YouTube video resolution and autoplay, Spotify music playback, media & volume controls, window management) and silent continuous microphone listening with zero activation ticks and barge-in speech interruption. | `git reset --hard update-001` |
+| **UPDATE-002** | `Intelligent Task Scheduling & Post-Playback System Automation` | `update-002` (`22425c5`) | 2026-11-30 01:05 | Autonomous task scheduling: time-delayed operations (turn off/sleep/lock computer in X minutes, close/open apps, reminders, arbitrary commands) and event-driven post-media execution (e.g. play a song and automatically turn off the computer right after it finishes). | `git reset --hard update-002` |
 
 ---
 
