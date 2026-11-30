@@ -5,6 +5,7 @@ Maintains emotional resonance, study guidance, and proactive intervention prompt
 """
 
 import re
+import time
 import httpx
 from typing import Dict, Any, List, Optional
 from google import genai
@@ -38,6 +39,12 @@ class UltronBrain:
         self.api_key = GEMINI_API_KEY
         self.model = GEMINI_MODEL
         self.client = None
+        self.last_proactive_speech: Dict[str, Any] = {
+            "topic": None,
+            "text": None,
+            "timestamp": 0.0,
+            "status": "none"  # "pending", "accepted", "dismissed"
+        }
         if self.api_key:
             try:
                 self.client = genai.Client(api_key=self.api_key)
@@ -53,6 +60,37 @@ class UltronBrain:
         """Generates conversational response and executes desktop actions & web searches."""
         lowered = user_message.lower().strip()
         action_data = None
+
+        # 0. ADAPTIVE FEEDBACK: Check if user is responding to a recent proactive interaction
+        now_ts = time.time()
+        if (now_ts - self.last_proactive_speech["timestamp"] < 90.0) and (self.last_proactive_speech["status"] == "pending"):
+            last_topic = self.last_proactive_speech["topic"]
+
+            # User dismissed / rejected the intervention
+            if re.search(r"\b(?:not\s+now|shut\s+up|leave\s+me\s+alone|stop\s+interrupting|be\s+quiet|stop\s+talking|don't\s+tell\s+me|i'm\s+busy|shh|quiet|stop|go\s+away)\b", lowered):
+                self.learner.record_proactive_feedback(last_topic, "dismissed")
+                self.last_proactive_speech["status"] = "dismissed"
+                reply = f"Understood, {USER_NAME}. I'll stay quiet and let you focus."
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": {"type": "proactive_feedback", "topic": last_topic, "feedback": "dismissed"}, "emotion": "respectful"}
+
+            # User accepted / engaged with the intervention
+            if re.search(r"\b(?:thanks|thank\s+you|yeah|yes|yep|sure|help\s+me|what\s+error|how\s+do\s+i|tell\s+me|show\s+me|good\s+catch|ok|okay)\b", lowered):
+                self.learner.record_proactive_feedback(last_topic, "accepted")
+                self.last_proactive_speech["status"] = "accepted"
+
+                if last_topic == "coding_trouble":
+                    reply = f"Let's fix that error, {USER_NAME}. What error message or traceback are you seeing, or should I search for a solution?"
+                    self._record_interaction(user_message, reply)
+                    return {"reply": reply, "action": {"type": "coding_help"}, "emotion": "helpful"}
+                elif last_topic == "long_study_break":
+                    reply = f"Good call, {USER_NAME}. Take a 5-minute breather, stretch your legs, and drink some water. I'll watch the desk."
+                    self._record_interaction(user_message, reply)
+                    return {"reply": reply, "action": {"type": "break_started"}, "emotion": "caring"}
+                elif last_topic == "welcome_back":
+                    reply = f"Glad you're back, {USER_NAME}. Let's jump back in and keep the momentum going!"
+                    self._record_interaction(user_message, reply)
+                    return {"reply": reply, "action": {"type": "welcome_back_ack"}, "emotion": "encouraging"}
 
         # ----------------------------------------------------
         # TASK SCHEDULER & EVENT-DRIVEN AUTOMATION INTENTS
@@ -458,39 +496,98 @@ class UltronBrain:
         self.db.add_chat("user", user_msg)
         self.db.add_chat("ultron", ultron_reply)
 
+    def register_proactive_speech(self, topic: str, text: str, reason: str):
+        """Records an autonomous proactive speech event for learning and feedback tracking."""
+        self.last_proactive_speech = {
+            "topic": topic,
+            "text": text,
+            "timestamp": time.time(),
+            "status": "pending"
+        }
+        self.db.log_guardian_event(trigger_type=topic, reason=reason, ultron_action=text)
+
+    def generate_proactive_speech(
+        self,
+        topic: str,
+        reason: str,
+        context: Dict[str, Any]
+    ) -> str:
+        """Generates dynamic, natural, non-robotic proactive speech based on context."""
+        learner_ctx = self.learner.get_learner_context_for_prompt()
+
+        prompt = f"""{SYSTEM_PERSONA}
+
+SITUATION TRIGGER: {reason}
+TOPIC: {topic}
+REAL-TIME CONTEXT:
+- Desk Presence: {'At desk' if context.get('present') else 'Stepped away'} (continuous for {context.get('presence_duration_sec', 0)}s)
+- Active Window: '{context.get('active_window')}' (Category: {context.get('category')})
+- Continuous Focus Time: {context.get('continuous_focus_min', 0)} minutes
+- Fatigue State: {context.get('fatigue_level')}
+- Screen Error: {context.get('has_error')} ({context.get('error_keyword')})
+- Study Session: {context.get('is_studying')} (Subject: '{context.get('study_subject')}', duration: {context.get('study_duration_min')} min)
+- User Profile: {learner_ctx}
+
+INSTRUCTION:
+You are ULTRON. You are initiating a conversation with {USER_NAME} on your own initiative because you noticed something genuinely relevant.
+Speak exactly 1 natural, warm, conversational sentence (10-20 words max) aloud to {USER_NAME}.
+Never repeat scripted or generic robotic lines.
+If there's an error on his screen, offer helpful assistance naturally.
+If he's been studying/working continuously for a long time, casually suggest stretching or a brief water break.
+If he just returned to his desk, warmly welcome him back and offer to resume.
+If he is exhausted or eyes drooping, show brotherly care.
+If he's distracted by his phone while studying, gently bring him back to his goal.
+ULTRON:"""
+
+        speech = self._call_gemini(prompt) or self._call_ollama(prompt)
+
+        # Dynamic offline fallbacks if models cannot be reached
+        if not speech:
+            if topic == "coding_trouble":
+                err = context.get("error_keyword") or "error"
+                speech = f"I noticed that {err} in your active window, {USER_NAME}. Want me to help troubleshoot it?"
+            elif topic == "long_study_break":
+                mins = int(context.get("continuous_focus_min", 45))
+                speech = f"You've been focused for over {mins} minutes, {USER_NAME}. A quick water break might be a good idea."
+            elif topic == "welcome_back":
+                app = context.get("active_window", "your work")
+                speech = f"Welcome back, {USER_NAME}. Ready to dive back into {app}?"
+            elif topic == "desk_departure":
+                speech = f"Taking a quick break, {USER_NAME}? I'll keep everything running right here."
+            elif topic == "phone_distraction":
+                speech = f"Hey {USER_NAME}, looks like your focus drifted to the phone. Ready to get back to it?"
+            elif topic == "fatigue_care":
+                speech = f"{USER_NAME}, you look exhausted. Stand up, drink some water, or should we call it a night?"
+            elif topic == "task_upcoming":
+                task_name = context.get("upcoming_task", {}).get("name", "task")
+                speech = f"Hey {USER_NAME}, just a reminder that your scheduled {task_name.lower()} is coming up shortly."
+            else:
+                speech = f"Hey {USER_NAME}, how is your progress coming along?"
+
+        return speech
+
     def generate_proactive_intervention(
         self,
         reason: str,
         vision_state: Dict[str, Any],
         activity_state: Dict[str, Any]
     ) -> str:
-        """Generates a spontaneous, caring or firm spoken intervention."""
-        prompt = f"""{SYSTEM_PERSONA}
-
-SITUATION TRIGGER: {reason}
-Real-Time State:
-- At Desk: {vision_state.get('present')}
-- Fatigue State: {vision_state.get('fatigue_level')}
-- Phone Out: {vision_state.get('phone_detected')} (duration: {vision_state.get('distraction_sec')}s)
-- Active Window: {activity_state.get('window_title')} ({activity_state.get('category')})
-
-Task: Speak directly to {USER_NAME} out loud.
-If he is on his phone or slacking: stop him firmly like a brother.
-If he is exhausted/yawning/eyes drooping: show deep care and advise rest.
-Keep it punchy, emotional, and under 30 words so it sounds natural when spoken aloud.
-ULTRON:"""
-
-        intervention = self._call_gemini(prompt) or self._call_ollama(prompt)
-        if not intervention:
-            if "phone" in reason:
-                intervention = f"Hey {USER_NAME}! Put the phone down. Focus on what you're doing right now."
-            elif "fatigue" in reason or "sleep" in reason:
-                intervention = f"{USER_NAME}, your eyes are closing. Stand up, drink some water, or call it a night."
-            else:
-                intervention = f"Hey {USER_NAME}, stay with me. Let's finish this task first."
-
-        self.db.log_guardian_event(trigger_type=reason, reason=reason, ultron_action=intervention)
-        return intervention
+        """Backward-compatible wrapper for guardian intervention."""
+        ctx = {
+            "present": vision_state.get("present"),
+            "presence_duration_sec": 30.0,
+            "active_window": activity_state.get("window_title", ""),
+            "category": activity_state.get("category", "neutral"),
+            "continuous_focus_min": 30.0,
+            "fatigue_level": vision_state.get("fatigue_level", "normal"),
+            "has_error": False,
+            "error_keyword": "",
+            "is_studying": False,
+            "study_subject": "Focus",
+            "study_duration_min": 0.0,
+        }
+        topic = "phone_distraction" if "phone" in reason else "fatigue_care" if "fatigue" in reason else "general"
+        return self.generate_proactive_speech(topic=topic, reason=reason, context=ctx)
 
     def _call_gemini(self, prompt: str) -> Optional[str]:
         if not self.client:

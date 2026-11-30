@@ -25,6 +25,9 @@ from system.activity_watcher import ActivityWatcher
 from voice.speaker import Speaker
 from core.brain import UltronBrain
 from core.guardian import UltronGuardian
+from core.context_engine import ContextEngine
+from core.decision_engine import DecisionEngine
+from core.proactive_agent import ProactiveAgent
 from core.self_healing import SelfHealingEngine
 
 # System Components
@@ -34,7 +37,21 @@ activity = ActivityWatcher()
 speaker = Speaker()
 brain = UltronBrain(db)
 brain.scheduler.set_dependencies(brain.executor, speaker)
-guardian = UltronGuardian(vision, activity, brain, speaker)
+
+context_engine = ContextEngine(
+    vision=vision,
+    activity=activity,
+    scheduler=brain.scheduler,
+    db=db,
+    learner=brain.learner
+)
+decision_engine = DecisionEngine(learner=brain.learner)
+guardian = ProactiveAgent(
+    context_engine=context_engine,
+    decision_engine=decision_engine,
+    brain=brain,
+    speaker=speaker
+)
 healer = SelfHealingEngine(db)
 
 # Connected WebSockets & Main Loop Reference
@@ -113,6 +130,7 @@ async def state_broadcast_loop():
                 "type": "state_update",
                 "vision": vision.get_state(),
                 "activity": activity.get_state(),
+                "context": context_engine.get_context_snapshot(),
             }
             await broadcast_ws(payload)
 
@@ -151,6 +169,7 @@ class ChatRequest(BaseModel):
 
 @app.post("/api/chat")
 async def chat_endpoint(req: ChatRequest):
+    context_engine.record_user_message(req.message)
     v_state = vision.get_state()
     a_state = activity.get_state()
 
@@ -167,7 +186,8 @@ async def chat_endpoint(req: ChatRequest):
             "action": result["action"]
         })
 
-    # Speak response through speaker asynchronously
+    # Speak response through speaker asynchronously and track context
+    context_engine.record_ultron_speech(result["reply"])
     speaker.speak(result["reply"], block=False)
 
     return result
