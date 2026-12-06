@@ -75,6 +75,45 @@ class MemoryDB:
                 code_path TEXT,
                 created_at REAL
             );
+
+            CREATE TABLE IF NOT EXISTS mode_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                mode TEXT,
+                subject TEXT,
+                trigger_type TEXT,
+                trigger_phrase TEXT,
+                window_title TEXT,
+                hour_of_day INTEGER,
+                day_of_week INTEGER,
+                duration_sec INTEGER DEFAULT 0,
+                started_at REAL,
+                ended_at REAL
+            );
+
+            CREATE TABLE IF NOT EXISTS flashcards (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                topic TEXT,
+                question TEXT,
+                answer TEXT,
+                ease_factor REAL DEFAULT 2.5,
+                interval_days INTEGER DEFAULT 1,
+                repetitions INTEGER DEFAULT 0,
+                next_review_at REAL,
+                last_quality INTEGER DEFAULT 0,
+                created_at REAL
+            );
+
+            CREATE TABLE IF NOT EXISTS study_topics (
+                topic TEXT PRIMARY KEY,
+                subject TEXT,
+                status TEXT DEFAULT 'in_progress',
+                notes TEXT DEFAULT '',
+                total_minutes REAL DEFAULT 0.0,
+                quiz_attempts INTEGER DEFAULT 0,
+                quiz_correct INTEGER DEFAULT 0,
+                difficulty_score REAL DEFAULT 0.5,
+                last_studied_at REAL
+            );
             """)
             conn.commit()
 
@@ -157,3 +196,146 @@ class MemoryDB:
                 except Exception:
                     result[row["key"]] = row["value"]
             return result
+
+    # --- Mode & Adaptive Study Pattern Persistence ---
+    def log_mode_start(self, mode: str, subject: str, trigger_type: str, trigger_phrase: str, window_title: str) -> int:
+        now = time.time()
+        lt = time.localtime(now)
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """INSERT INTO mode_history
+                   (mode, subject, trigger_type, trigger_phrase, window_title, hour_of_day, day_of_week, started_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (mode, subject, trigger_type, trigger_phrase, window_title, lt.tm_hour, lt.tm_wday, now)
+            )
+            conn.commit()
+            return cur.lastrowid
+
+    def log_mode_end(self, entry_id: int):
+        now = time.time()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT started_at FROM mode_history WHERE id = ?", (entry_id,))
+            row = cur.fetchone()
+            if row and row["started_at"]:
+                dur = max(0, int(now - row["started_at"]))
+                cur.execute("UPDATE mode_history SET ended_at = ?, duration_sec = ? WHERE id = ?", (now, dur, entry_id))
+                conn.commit()
+
+    def get_mode_history(self, mode: Optional[str] = None, limit: int = 100) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            if mode:
+                cur.execute("SELECT * FROM mode_history WHERE mode = ? ORDER BY id DESC LIMIT ?", (mode, limit))
+            else:
+                cur.execute("SELECT * FROM mode_history ORDER BY id DESC LIMIT ?", (limit,))
+            return [dict(r) for r in cur.fetchall()]
+
+    # --- Study Sessions ---
+    def add_study_session(self, subject: str, target_min: int, actual_min: float, focus_score: float, distractions: int, notes: str = ""):
+        now = time.time()
+        with self._get_connection() as conn:
+            conn.cursor().execute(
+                """INSERT INTO study_sessions
+                   (start_time, end_time, subject, target_minutes, actual_minutes, focus_score, distraction_count, notes)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (now - (actual_min * 60), now, subject, target_min, actual_min, focus_score, distractions, notes)
+            )
+            conn.commit()
+
+    def get_recent_study_sessions(self, limit: int = 20) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT * FROM study_sessions ORDER BY id DESC LIMIT ?", (limit,))
+            return [dict(r) for r in cur.fetchall()]
+
+    # --- SM-2 Spaced Repetition Flashcards & Topics ---
+    def add_flashcard(self, topic: str, question: str, answer: str) -> int:
+        now = time.time()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """INSERT INTO flashcards
+                   (topic, question, answer, ease_factor, interval_days, repetitions, next_review_at, created_at)
+                   VALUES (?, ?, ?, 2.5, 1, 0, ?, ?)""",
+                (topic.strip(), question.strip(), answer.strip(), now, now)
+            )
+            conn.commit()
+            return cur.lastrowid
+
+    def get_due_flashcards(self, topic: Optional[str] = None, limit: int = 10) -> List[Dict[str, Any]]:
+        now = time.time()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            if topic:
+                cur.execute(
+                    "SELECT * FROM flashcards WHERE lower(topic) LIKE ? AND next_review_at <= ? ORDER BY next_review_at ASC LIMIT ?",
+                    (f"%{topic.lower()}%", now, limit)
+                )
+            else:
+                cur.execute(
+                    "SELECT * FROM flashcards WHERE next_review_at <= ? ORDER BY next_review_at ASC LIMIT ?",
+                    (now, limit)
+                )
+            return [dict(r) for r in cur.fetchall()]
+
+    def count_due_flashcards(self) -> int:
+        now = time.time()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT COUNT(*) as cnt FROM flashcards WHERE next_review_at <= ?", (now,))
+            row = cur.fetchone()
+            return int(row["cnt"]) if row else 0
+
+    def update_flashcard_sm2(self, card_id: int, ease_factor: float, interval_days: int, repetitions: int, quality: int):
+        next_review = time.time() + (interval_days * 86400.0)
+        with self._get_connection() as conn:
+            conn.cursor().execute(
+                """UPDATE flashcards
+                   SET ease_factor = ?, interval_days = ?, repetitions = ?, next_review_at = ?, last_quality = ?
+                   WHERE id = ?""",
+                (ease_factor, interval_days, repetitions, next_review, quality, card_id)
+            )
+            conn.commit()
+
+    def upsert_study_topic(self, topic: str, subject: str = "", add_minutes: float = 0.0, correct: Optional[bool] = None, status: Optional[str] = None):
+        now = time.time()
+        clean = topic.strip()
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT * FROM study_topics WHERE lower(topic) = ?", (clean.lower(),))
+            row = cur.fetchone()
+            if not row:
+                attempts = 1 if correct is not None else 0
+                corr = 1 if correct else 0
+                diff = 0.7 if correct is False else 0.4
+                cur.execute(
+                    """INSERT INTO study_topics
+                       (topic, subject, status, total_minutes, quiz_attempts, quiz_correct, difficulty_score, last_studied_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (clean, subject or clean, status or "in_progress", add_minutes, attempts, corr, diff, now)
+                )
+            else:
+                tot_min = row["total_minutes"] + add_minutes
+                attempts = row["quiz_attempts"] + (1 if correct is not None else 0)
+                corr = row["quiz_correct"] + (1 if correct else 0)
+                diff = row["difficulty_score"]
+                if correct is True:
+                    diff = max(0.1, round(diff - 0.1, 2))
+                elif correct is False:
+                    diff = min(1.0, round(diff + 0.15, 2))
+                new_status = status or row["status"]
+                cur.execute(
+                    """UPDATE study_topics
+                       SET total_minutes = ?, quiz_attempts = ?, quiz_correct = ?, difficulty_score = ?, status = ?, last_studied_at = ?
+                       WHERE topic = ?""",
+                    (tot_min, attempts, corr, diff, new_status, now, row["topic"])
+                )
+            conn.commit()
+
+    def get_study_topics(self) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT * FROM study_topics ORDER BY last_studied_at DESC")
+            return [dict(r) for r in cur.fetchall()]

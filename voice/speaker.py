@@ -27,9 +27,21 @@ DEFAULT_VOICE = "en-US-BrianMultilingualNeural"
 
 
 def sanitize_for_speech(text: str) -> str:
-    """Cleans text so TTS sounds fluid, human, and conversational."""
+    """Cleans text and LaTeX math so TTS sounds fluid, human, and conversational."""
     # Remove code blocks
     text = re.sub(r"```[\s\S]*?```", "Here is the code structure.", text)
+    # Remove markdown links keeping label
+    text = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", text)
+    # Convert common LaTeX math to natural spoken English before stripping symbols
+    text = re.sub(r"\\frac\{([^}]+)\}\{([^}]+)\}", r"\1 over \2", text)
+    text = re.sub(r"\\sqrt\{([^}]+)\}", r"square root of \1", text)
+    text = re.sub(r"\\times|\\cdot", " times ", text)
+    text = re.sub(r"\\div", " divided by ", text)
+    text = re.sub(r"\\pm", " plus or minus ", text)
+    text = re.sub(r"\^2\b", " squared ", text)
+    text = re.sub(r"\^3\b", " cubed ", text)
+    text = re.sub(r"\^\{([^}]+)\}", r" to the power of \1", text)
+    text = re.sub(r"\\[a-zA-Z]+", " ", text)
     # Remove markdown headers and bullets
     text = re.sub(r"^#{1,6}\s+", "", text, flags=re.MULTILINE)
     text = re.sub(r"^\s*[-*•]\s+", "", text, flags=re.MULTILINE)
@@ -37,8 +49,8 @@ def sanitize_for_speech(text: str) -> str:
     text = re.sub(r"\*{1,3}([^*]+)\*{1,3}", r"\1", text)
     # Remove inline code backticks
     text = re.sub(r"`([^`]+)`", r"\1", text)
-    # Remove emojis and special symbols
-    text = re.sub(r"[^\w\s.,!?'\"-]", "", text)
+    # Remove emojis and special symbols (keep basic math operators for speech)
+    text = re.sub(r"[^\w\s.,!?'\"+=%-]", " ", text)
     # Normalize whitespace
     text = re.sub(r"\s+", " ", text).strip()
     return text
@@ -60,10 +72,6 @@ class Speaker:
         """Sets destination: 'browser' (web audio), 'laptop' (ffplay), 'both', or 'mute'."""
         self.output_target = target
         print(f"[Speaker] Audio output routed to: {target}")
-
-    def set_on_speak_listener(self, callback: Callable[[str, bytes], None]):
-        self.on_speak_callback = callback
-        self.voice = voice_name
 
     def set_on_speak_listener(self, callback: Callable[[str, bytes], None]):
         self.on_speak_callback = callback

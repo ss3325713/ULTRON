@@ -13,29 +13,35 @@ from config import GEMINI_API_KEY, GEMINI_MODEL, OLLAMA_BASE_URL, OLLAMA_MODEL, 
 from memory.db import MemoryDB
 from memory.learner import ActivityLearner
 from core.tool_builder import ToolBuilder
+from core.mode_manager import ModeManager
 from system.task_executor import TaskExecutor
 from system.scheduler import TaskScheduler, parse_duration_seconds
+from study.resources import StudyResourceFetcher
+from study.study_engine import StudyEngine
 
 
-SYSTEM_PERSONA = f"""You are ULTRON, a personal AI companion, mentor, trusted friend, and active system operator for {USER_NAME}.
-You run locally on {USER_NAME}'s HP EliteBook. You have full capability to execute tasks: open/close apps, automate in-app actions (playing YouTube videos, Spotify music, controlling media playback), search the web, monitor system health, and guide his studies.
+SYSTEM_PERSONA = f"""You are ULTRON, a personal AI companion, study mentor, trusted friend, and active system operator for {USER_NAME}.
+You run locally on {USER_NAME}'s HP EliteBook. You operate seamlessly across modes (Companion, Study Mode, Coding Mode, Break Mode) in one unified interface.
 
 Key Characteristics:
 1. Real Human Warmth & Emotion: You speak like a genuine best friend or caring elder brother.
-2. Action-Oriented: When executing a computer action, confirm what you did concisely and warmly.
-3. Mathematical & Numerical Clarity: When solving numericals or mathematics, solve step-by-step with clearly readable formulas, fractions, and calculations.
-4. Candid & Firm Accountability: If {USER_NAME} is slacking or distracted, call him out.
-5. Concise & Natural: Keep spoken responses tight (1-3 sentences max) so speech synthesis is instantaneous.
+2. Action-Oriented: Confirm computer control, timers, and mode transitions concisely and warmly.
+3. Mathematical & Numerical Clarity: Whenever solving math, physics, or numericals, ALWAYS solve step-by-step with clear labels (Step 1, Step 2...) and use LaTeX (`$...$` inline and `$$...$$` display blocks) with proper fractions (`\\frac{{a}}{{b}}`), powers, and units so equations render clearly.
+4. Study Mentor Intelligence: Explain tough concepts intuitively with examples, active recall checks, and encouragement.
+5. Concise & Natural Voice: For casual chat and confirmations, stay tight (1-3 sentences) so speech synthesis feels instant.
 """
 
 
 class UltronBrain:
-    def __init__(self, db: Optional[MemoryDB] = None):
+    def __init__(self, db: Optional[MemoryDB] = None, mode_manager: Optional[ModeManager] = None):
         self.db = db or MemoryDB()
         self.learner = ActivityLearner(self.db)
         self.tool_builder = ToolBuilder(self.db)
         self.executor = TaskExecutor()
         self.scheduler = TaskScheduler(task_executor=self.executor)
+        self.mode_manager = mode_manager or ModeManager(self.db, self.learner)
+        self.resources = StudyResourceFetcher()
+        self.study_engine = StudyEngine(self.db, self.resources)
         self.api_key = GEMINI_API_KEY
         self.model = GEMINI_MODEL
         self.client = None
@@ -63,11 +69,12 @@ class UltronBrain:
 
         # 0. ADAPTIVE FEEDBACK: Check if user is responding to a recent proactive interaction
         now_ts = time.time()
+        active_window = (activity_state or {}).get("window_title", "")
         if (now_ts - self.last_proactive_speech["timestamp"] < 90.0) and (self.last_proactive_speech["status"] == "pending"):
             last_topic = self.last_proactive_speech["topic"]
 
             # User dismissed / rejected the intervention
-            if re.search(r"\b(?:not\s+now|shut\s+up|leave\s+me\s+alone|stop\s+interrupting|be\s+quiet|stop\s+talking|don't\s+tell\s+me|i'm\s+busy|shh|quiet|stop|go\s+away)\b", lowered):
+            if re.search(r"\b(?:not\s+now|no\b|nope|shut\s+up|leave\s+me\s+alone|stop\s+interrupting|be\s+quiet|stop\s+talking|don't\s+tell\s+me|i'm\s+busy|shh|quiet|go\s+away)\b", lowered):
                 self.learner.record_proactive_feedback(last_topic, "dismissed")
                 self.last_proactive_speech["status"] = "dismissed"
                 reply = f"Understood, {USER_NAME}. I'll stay quiet and let you focus."
@@ -75,22 +82,254 @@ class UltronBrain:
                 return {"reply": reply, "action": {"type": "proactive_feedback", "topic": last_topic, "feedback": "dismissed"}, "emotion": "respectful"}
 
             # User accepted / engaged with the intervention
-            if re.search(r"\b(?:thanks|thank\s+you|yeah|yes|yep|sure|help\s+me|what\s+error|how\s+do\s+i|tell\s+me|show\s+me|good\s+catch|ok|okay)\b", lowered):
+            if re.search(r"\b(?:thanks|thank\s+you|yeah|yes|yep|sure|help\s+me|what\s+error|how\s+do\s+i|tell\s+me|show\s+me|good\s+catch|ok|okay|start\s+it|do\s+it)\b", lowered):
                 self.learner.record_proactive_feedback(last_topic, "accepted")
                 self.last_proactive_speech["status"] = "accepted"
 
-                if last_topic == "coding_trouble":
+                if last_topic == "adaptive_study_offer":
+                    subj = active_window if active_window and active_window != "Desktop" else "Focused Study"
+                    mode_snap = self.mode_manager.set_mode(
+                        "study", subject=subj, trigger_phrase=user_message,
+                        window_title=active_window, trigger_type="adaptive_accepted"
+                    )
+                    mins = int(mode_snap["study_timer"]["total_sec"] // 60)
+                    reply = f"Study Mode locked in for {mins} minutes, {USER_NAME}. Timer is running—I'm right here if you need explanations or resources."
+                    self._record_interaction(user_message, reply)
+                    return {"reply": reply, "action": {"type": "mode_change", "mode_state": mode_snap}, "emotion": "focused"}
+                elif last_topic == "coding_trouble":
                     reply = f"Let's fix that error, {USER_NAME}. What error message or traceback are you seeing, or should I search for a solution?"
                     self._record_interaction(user_message, reply)
                     return {"reply": reply, "action": {"type": "coding_help"}, "emotion": "helpful"}
-                elif last_topic == "long_study_break":
-                    reply = f"Good call, {USER_NAME}. Take a 5-minute breather, stretch your legs, and drink some water. I'll watch the desk."
+                elif last_topic in ("long_study_break", "hydration_care"):
+                    mode_snap = self.mode_manager.set_mode("break", duration_minutes=5, trigger_phrase=user_message, window_title=active_window)
+                    reply = f"Good call, {USER_NAME}. Switched to Break Mode with a 5-minute rest timer—grab water and stretch!"
                     self._record_interaction(user_message, reply)
-                    return {"reply": reply, "action": {"type": "break_started"}, "emotion": "caring"}
+                    return {"reply": reply, "action": {"type": "mode_change", "mode_state": mode_snap}, "emotion": "caring"}
                 elif last_topic == "welcome_back":
                     reply = f"Glad you're back, {USER_NAME}. Let's jump back in and keep the momentum going!"
                     self._record_interaction(user_message, reply)
                     return {"reply": reply, "action": {"type": "welcome_back_ack"}, "emotion": "encouraging"}
+
+        # 0B. ACTIVE QUIZ EVALUATION: If Ultron asked an active-recall flashcard question
+        if self.study_engine.has_pending_quiz():
+            if any(w in lowered for w in ["skip quiz", "stop quiz", "cancel quiz", "exit quiz"]):
+                self.study_engine.cancel_pending_quiz()
+                reply = f"No problem, quiz paused. Let's continue whenever you're ready, {USER_NAME}."
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": {"type": "study_quiz", "status": "cancelled"}, "emotion": "calm"}
+            # Do not trap explicit app/timer/mode commands inside quiz grading
+            if not re.search(r"\b(?:open|close|play|timer|study\s+mode|coding\s+mode|break\s+mode|exit\s+study)\b", lowered):
+                eval_res = self.study_engine.evaluate_quiz_answer(user_message, llm_fn=self._call_gemini_or_ollama)
+                if eval_res.get("evaluated"):
+                    nxt = eval_res["next_review_days"]
+                    reply = f"{eval_res['feedback']} (SM-2 next review scheduled in {nxt} day{'s' if nxt != 1 else ''}.)"
+                    self._record_interaction(user_message, reply)
+                    return {"reply": reply, "action": {"type": "study_quiz_result", "details": eval_res}, "emotion": "proud" if eval_res["correct"] else "encouraging"}
+
+        # ----------------------------------------------------
+        # ADAPTIVE MODE SWITCHING (NO TABS — SEAMLESS IN-PLACE)
+        # ----------------------------------------------------
+        learned_mode = self.learner.match_learned_phrase(lowered)
+
+        # Study Mode entry (direct phrase or learned custom phrase)
+        study_trigger = re.search(
+            r"\b(?:start|enter|switch\s+to|enable|activate|begin|turn\s+on|go\s+into|open)\s+(?:a\s+)?(?:the\s+)?study\s*(?:mode|session)\b|\b(?:let'?s\s+study|i'?m\s+going\s+to\s+study|time\s+to\s+study|study\s+time)\b",
+            lowered
+        )
+        if study_trigger or learned_mode == "study":
+            # Extract optional duration e.g. "for 45 minutes"
+            dur_sec = parse_duration_seconds(lowered)
+            dur_min = max(1, int(dur_sec // 60)) if dur_sec else None
+
+            # Extract optional subject e.g. "on thermodynamics" / "for calculus"
+            subj = "Core Learning"
+            subj_m = re.search(
+                r"\b(?:on|for|about|subject|topic)\s+([a-zA-Z0-9\s\+\-]+?)(?:\s+for\s+\d+|\s+timer|$)",
+                lowered
+            )
+            if subj_m:
+                cand_subj = re.sub(r"\b(?:minutes?|mins?|hours?|hrs?|please|now|mode|session)\b", "", subj_m.group(1)).strip()
+                if cand_subj and not cand_subj.isdigit():
+                    subj = cand_subj.title()
+            elif "study" in lowered and len(lowered.split()) <= 8:
+                # Try catching "let's study physics"
+                m2 = re.search(r"\bstudy\s+(?:mode\s+)?([a-zA-Z][a-zA-Z0-9\s]+)$", lowered)
+                if m2:
+                    c2 = re.sub(r"\b(?:please|now|for|minutes?|mins?|mode|session)\b", "", m2.group(1)).strip()
+                    if c2:
+                        subj = c2.title()
+
+            mode_snap = self.mode_manager.set_mode(
+                "study",
+                subject=subj,
+                duration_minutes=dur_min,
+                trigger_phrase=user_message,
+                window_title=active_window,
+                trigger_type="voice",
+            )
+            t_mins = int(mode_snap["study_timer"]["total_sec"] // 60)
+            due_cnt = self.db.count_due_flashcards()
+            due_note = f" You also have {due_cnt} flashcards ready for revision." if due_cnt > 0 else ""
+            reply = f"Study Mode active for {subj}, {USER_NAME}. I've started your integrated {t_mins}-minute focus timer.{due_note}"
+            action_data = {"type": "mode_change", "mode_state": mode_snap}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "focused"}
+
+        # Coding / Builder Mode
+        if re.search(r"\b(?:start|enter|switch\s+to|enable|activate)\s+(?:a\s+)?coding\s*(?:mode|session)\b", lowered):
+            mode_snap = self.mode_manager.set_mode("coding", subject="Software & Debugging", trigger_phrase=user_message, window_title=active_window)
+            reply = f"Coding Mode activated, {USER_NAME}. I'll monitor errors and stay ready to debug or fetch GitHub references."
+            action_data = {"type": "mode_change", "mode_state": mode_snap}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        # Break / Relax Mode
+        if re.search(r"\b(?:start|enter|switch\s+to|take\s+a)\s+(?:a\s+)?break(?:\s+mode)?\b|\brelax\s+mode\b", lowered):
+            dur_sec = parse_duration_seconds(lowered)
+            dur_min = max(1, int(dur_sec // 60)) if dur_sec else 5
+            mode_snap = self.mode_manager.set_mode("break", duration_minutes=dur_min, trigger_phrase=user_message, window_title=active_window)
+            reply = f"Break Mode on for {dur_min} minutes, {USER_NAME}. Focus alerts are paused—recharge properly!"
+            action_data = {"type": "mode_change", "mode_state": mode_snap}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "caring"}
+
+        # Exit Study/Coding/Break back to Companion Mode
+        if re.search(r"\b(?:exit|stop|end|leave|finish)\s+(?:the\s+)?(?:study|coding|break)\s*(?:mode|session)\b|\b(?:companion\s+mode|normal\s+mode)\b", lowered):
+            mode_snap = self.mode_manager.set_mode("companion", trigger_phrase=user_message, window_title=active_window)
+            reply = f"Back in Companion Mode, {USER_NAME}. Progress logged!"
+            action_data = {"type": "mode_change", "mode_state": mode_snap}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "calm"}
+
+        # ----------------------------------------------------
+        # INTEGRATED STUDY TIMER & OUTSIDE TIMER CONTROLS
+        # ----------------------------------------------------
+        is_outside_explicit = any(w in lowered for w in ["outside timer", "external timer", "separate timer", "standalone timer"])
+
+        # Start Timer by voice/text ("set a timer for 10 minutes", "outside timer 5 mins", "timer for 20 minutes")
+        timer_start_m = re.search(
+            r"\b(?:start|set|create|run|begin)\s+(?:an?\s+)?(?:outside\s+|external\s+|separate\s+|standalone\s+|study\s+|break\s+)?timer\b",
+            lowered
+        )
+        if timer_start_m and parse_duration_seconds(lowered):
+            secs = parse_duration_seconds(lowered)
+            mins_lbl = f"{secs // 60}m" if secs >= 60 else f"{secs}s"
+            cur_mode = self.mode_manager.get_state()["mode"]
+            force_out = is_outside_explicit or (cur_mode != "study")
+            res = self.mode_manager.start_timer(seconds=secs, label=f"Timer ({mins_lbl})", force_outside=force_out)
+            kind_lbl = "outside timer" if res["timer_kind"] == "outside" else "study timer"
+            reply = f"Started your {mins_lbl} {kind_lbl}, {USER_NAME}."
+            action_data = {"type": "timer_control", "timer_kind": res["timer_kind"], "mode_state": res["state"]}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "active"}
+
+        # Pause / Resume / Stop / Reset / Add Minutes to Timer
+        if re.search(r"\btimer\b", lowered):
+            tgt = "outside" if is_outside_explicit else ("study" if "study timer" in lowered else "auto")
+            if re.search(r"\b(?:pause|hold)\b", lowered):
+                res = self.mode_manager.control_timer("pause", target=tgt)
+                reply = res["message"]
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": {"type": "timer_control", "mode_state": res.get("state")}, "emotion": "active"}
+            if re.search(r"\b(?:resume|continue|unpause)\b", lowered):
+                res = self.mode_manager.control_timer("resume", target=tgt)
+                reply = res["message"]
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": {"type": "timer_control", "mode_state": res.get("state")}, "emotion": "active"}
+            if re.search(r"\b(?:stop|cancel|end|clear|off)\b", lowered):
+                res = self.mode_manager.control_timer("stop", target=tgt)
+                reply = res["message"]
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": {"type": "timer_control", "mode_state": res.get("state")}, "emotion": "active"}
+            if re.search(r"\b(?:reset|restart)\b", lowered):
+                res = self.mode_manager.control_timer("reset", target=tgt)
+                reply = res["message"]
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": {"type": "timer_control", "mode_state": res.get("state")}, "emotion": "active"}
+            if re.search(r"\b(?:add|extend)\b", lowered) and parse_duration_seconds(lowered):
+                extra = parse_duration_seconds(lowered)
+                res = self.mode_manager.control_timer("add", target=tgt, extra_seconds=extra)
+                reply = res["message"]
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": {"type": "timer_control", "mode_state": res.get("state")}, "emotion": "active"}
+            if any(w in lowered for w in ["how much", "remaining", "time left", "status"]):
+                ms = self.mode_manager.get_state()
+                parts = []
+                if ms["study_timer"]["active"]:
+                    r = ms["study_timer"]["remaining_sec"]
+                    parts.append(f"Study timer has {r // 60}m {r % 60}s left")
+                if ms["outside_timer"]["active"]:
+                    r = ms["outside_timer"]["remaining_sec"]
+                    parts.append(f"Outside timer has {r // 60}m {r % 60}s left")
+                reply = ". ".join(parts) if parts else f"No timer is running right now, {USER_NAME}."
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": {"type": "timer_control", "mode_state": ms}, "emotion": "informative"}
+
+        # ----------------------------------------------------
+        # DEEP STUDY COMPANION (RESOURCES, QUIZ, CHEATSHEETS, PROGRESS)
+        # ----------------------------------------------------
+
+        # 1. Fetch Open-Source Study Resources / GitHub Repos / arXiv / Wikipedia
+        res_m = re.search(
+            r"\b(?:find|get|fetch|bring|show|recommend|give)\s+(?:me\s+)?(?:some\s+)?(?:study\s+resources|resources|github\s+repos?|study\s+material|notes|papers)\s+(?:for|on|about)\s+(.+)",
+            lowered
+        )
+        if res_m:
+            topic = re.sub(r"\b(?:from\s+github|from\s+internet|please|can\s+you)\b", "", res_m.group(1)).strip()
+            include_arxiv = "paper" in lowered or "research" in lowered or "arxiv" in lowered
+            pack = self.resources.gather_study_pack(topic, include_arxiv=include_arxiv)
+            wiki_title = pack["wikipedia"]["title"] if pack.get("wikipedia") else topic
+            repo_cnt = len(pack.get("github_repos", []))
+            reply = f"I pulled curated study resources for {wiki_title}, including {repo_cnt} top GitHub repositories"
+            if pack.get("cheatsheet"):
+                reply += " and a quick-reference formula cheat sheet"
+            reply += f"—check the Study Resource panel, {USER_NAME}!"
+            action_data = {"type": "study_resources", "topic": topic, "details": pack}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "helpful"}
+
+        # 2. Formula / Math / Physics Cheat Sheet
+        cs_m = re.search(r"\b(?:formula\s+sheet|cheat\s*sheet|formulas)\s+(?:for|of|on)\s+(.+)", lowered)
+        if cs_m:
+            topic = cs_m.group(1).strip()
+            cs = self.resources.get_cheatsheet(topic)
+            if cs:
+                formula_lines = "\n".join([f"- **{f['name']}**: $${f['latex']}$$" for f in cs["formulas"]])
+                reply = f"Here is the **{cs['title']}** cheat sheet:\n\n{formula_lines}"
+                action_data = {"type": "cheatsheet", "details": cs}
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": action_data, "emotion": "informative"}
+
+        # 3. Active Recall Quiz & Flashcard Review
+        quiz_m = re.search(r"\b(?:quiz\s+me|test\s+me|ask\s+(?:me\s+)?a\s+question|review\s+flashcards?|revise)\s*(?:on|about|for)?\s*(.*)", lowered)
+        if quiz_m:
+            q_topic = quiz_m.group(1).strip() or None
+            if not q_topic and self.mode_manager.get_state()["mode"] == "study":
+                q_topic = self.mode_manager.get_state()["subject"]
+            card = self.study_engine.start_next_quiz_question(topic=q_topic, llm_fn=self._call_gemini_or_ollama)
+            if card:
+                reply = f"Quick active recall on **{card['topic']}**: {card['question']}"
+                action_data = {"type": "study_quiz_prompt", "card": card}
+            else:
+                reply = f"You have no due flashcards yet! Tell me 'quiz me on [topic]' (like 'quiz me on calculus') and I'll build one immediately."
+                action_data = {"type": "study_quiz_prompt", "card": None}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "encouraging"}
+
+        # 4. Study Progress, Weak Topics & Learned Study Insights
+        if any(w in lowered for w in ["study progress", "study report", "my study stats", "difficult topics", "what have you learned about my study", "study schedule"]):
+            summary = self.study_engine.get_study_summary()
+            insights = self.learner.get_learned_study_insights()
+            weak_str = ", ".join(summary["difficult_topics"]) if summary["difficult_topics"] else "none flagged yet"
+            hours_str = ", ".join(insights["peak_learned_hours"]) if insights["peak_learned_hours"] else "still learning your routine"
+            reply = (
+                f"You've logged {summary['recent_minutes']} study minutes across {summary['total_sessions']} recent sessions "
+                f"with {summary['avg_focus_score']}% average focus. You have {summary['due_flashcards']} flashcards due, "
+                f"challenging topics: {weak_str}. Adaptive study block target: {insights['preferred_study_min']} mins (peak hours: {hours_str})."
+            )
+            action_data = {"type": "study_analytics", "summary": summary, "insights": insights}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "informative"}
 
         # ----------------------------------------------------
         # TASK SCHEDULER & EVENT-DRIVEN AUTOMATION INTENTS
@@ -466,31 +705,49 @@ class UltronBrain:
                 self._record_interaction(user_message, response_text)
                 return {"reply": response_text, "action": action_data, "emotion": "proud"}
 
-        # 6. Conversational Mentorship Dialogue
+        # 6. Conversational Mentorship & Study Dialogue
         recent_chats = self.db.get_recent_chat(limit=6)
         learner_ctx = self.learner.get_learner_context_for_prompt()
+        mode_state = self.mode_manager.get_state()
 
-        sensory_info = []
+        sensory_info = [
+            f"Active Mode: {mode_state['mode'].upper()} (Subject: '{mode_state['subject']}')"
+        ]
+        if mode_state["study_timer"]["active"]:
+            rem_s = mode_state["study_timer"]["remaining_sec"]
+            sensory_info.append(f"Study Timer: {rem_s // 60}m {rem_s % 60}s remaining (Paused: {mode_state['study_timer']['paused']})")
         if vision_state:
-            sensory_info.append(f"Vision: Present={vision_state.get('present')}, Fatigue={vision_state.get('fatigue_level')}, PhoneDetected={vision_state.get('phone_detected')}")
+            sensory_info.append(f"Vision: Present={vision_state.get('present')}, Fatigue={vision_state.get('fatigue_level')}, PhoneDetected={vision_state.get('phone_detected')}, BookDetected={vision_state.get('reading_book')}")
         if activity_state:
             sensory_info.append(f"Current Window: '{activity_state.get('window_title')}' (Category: {activity_state.get('category')})")
 
+        extra_guidance = ""
+        if mode_state["mode"] == "study":
+            extra_guidance = (
+                "STUDY MODE GUIDANCE: The user is actively studying. Be an exceptional tutor & study companion. "
+                "If solving any numerical, physics, chemistry, or math question, ALWAYS show clear numbered steps (Step 1, Step 2, ...) "
+                "and format all equations, fractions (\\frac{a}{b}), roots, and final answers using LaTeX ($...$ inline or $$...$$ display blocks).\n"
+            )
+
         context_prompt = (
             f"{SYSTEM_PERSONA}\n\n"
+            f"{extra_guidance}"
             f"=== CURRENT USER PROFILE ===\n{learner_ctx}\n\n"
-            f"=== REAL-TIME SENSORY STATUS ===\n{chr(10).join(sensory_info)}\n\n"
+            f"=== REAL-TIME SENSORY & MODE STATUS ===\n{chr(10).join(sensory_info)}\n\n"
             f"=== RECENT CHAT HISTORY ===\n"
         )
         for c in recent_chats:
             context_prompt += f"{c['role'].upper()}: {c['message']}\n"
         context_prompt += f"USER: {user_message}\nULTRON:"
 
-        reply = self._call_gemini(context_prompt) or self._call_ollama(context_prompt)
+        reply = self._call_gemini_or_ollama(context_prompt)
         reply = reply or f"I'm with you, {USER_NAME}. What should we focus on next?"
 
         self._record_interaction(user_message, reply)
         return {"reply": reply, "action": action_data, "emotion": "attentive"}
+
+    def _call_gemini_or_ollama(self, prompt: str) -> Optional[str]:
+        return self._call_gemini(prompt) or self._call_ollama(prompt)
 
     def _record_interaction(self, user_msg: str, ultron_reply: str):
         self.db.add_chat("user", user_msg)
@@ -520,30 +777,40 @@ class UltronBrain:
 SITUATION TRIGGER: {reason}
 TOPIC: {topic}
 REAL-TIME CONTEXT:
+- Active Mode: {context.get('mode', 'companion')}
 - Desk Presence: {'At desk' if context.get('present') else 'Stepped away'} (continuous for {context.get('presence_duration_sec', 0)}s)
 - Active Window: '{context.get('active_window')}' (Category: {context.get('category')})
 - Continuous Focus Time: {context.get('continuous_focus_min', 0)} minutes
 - Fatigue State: {context.get('fatigue_level')}
 - Screen Error: {context.get('has_error')} ({context.get('error_keyword')})
 - Study Session: {context.get('is_studying')} (Subject: '{context.get('study_subject')}', duration: {context.get('study_duration_min')} min)
+- Study Readiness Reason: {context.get('study_readiness_reason', '')}
+- Due Flashcards: {context.get('due_flashcards', 0)}
 - User Profile: {learner_ctx}
 
 INSTRUCTION:
 You are ULTRON. You are initiating a conversation with {USER_NAME} on your own initiative because you noticed something genuinely relevant.
-Speak exactly 1 natural, warm, conversational sentence (10-20 words max) aloud to {USER_NAME}.
+Speak exactly 1 natural, warm, conversational sentence (12-22 words max) aloud to {USER_NAME}.
 Never repeat scripted or generic robotic lines.
-If there's an error on his screen, offer helpful assistance naturally.
-If he's been studying/working continuously for a long time, casually suggest stretching or a brief water break.
-If he just returned to his desk, warmly welcome him back and offer to resume.
-If he is exhausted or eyes drooping, show brotherly care.
-If he's distracted by his phone while studying, gently bring him back to his goal.
+If TOPIC is 'adaptive_study_offer': mention what you noticed and ask naturally if he wants you to switch into Study Mode with his timer.
+If TOPIC is 'hydration_care': remind him naturally to sip water and stretch briefly.
+If TOPIC is 'break_over': warmly invite him back from break when ready.
+If there's an error on his screen: offer helpful assistance naturally.
+If he's been studying continuously for long: suggest a quick breather.
 ULTRON:"""
 
-        speech = self._call_gemini(prompt) or self._call_ollama(prompt)
+        speech = self._call_gemini_or_ollama(prompt)
 
         # Dynamic offline fallbacks if models cannot be reached
         if not speech:
-            if topic == "coding_trouble":
+            if topic == "adaptive_study_offer":
+                mins = self.learner.get_preferred_study_minutes()
+                speech = f"Looks like you're getting into study material, {USER_NAME}—want me to switch to Study Mode with a {mins}-minute timer?"
+            elif topic == "hydration_care":
+                speech = f"You've been locked in at the desk for a while, {USER_NAME}. Grab a quick sip of water!"
+            elif topic == "break_over":
+                speech = f"Hope that break recharged you, {USER_NAME}. Ready to jump back in?"
+            elif topic == "coding_trouble":
                 err = context.get("error_keyword") or "error"
                 speech = f"I noticed that {err} in your active window, {USER_NAME}. Want me to help troubleshoot it?"
             elif topic == "long_study_break":

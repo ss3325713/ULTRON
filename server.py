@@ -37,13 +37,15 @@ activity = ActivityWatcher()
 speaker = Speaker()
 brain = UltronBrain(db)
 brain.scheduler.set_dependencies(brain.executor, speaker)
+brain.mode_manager.set_dependencies(speaker=speaker)
 
 context_engine = ContextEngine(
     vision=vision,
     activity=activity,
     scheduler=brain.scheduler,
     db=db,
-    learner=brain.learner
+    learner=brain.learner,
+    mode_manager=brain.mode_manager
 )
 decision_engine = DecisionEngine(learner=brain.learner)
 guardian = ProactiveAgent(
@@ -96,8 +98,26 @@ def on_speaker_audio(text: str, audio_bytes: bytes):
     })
 
 
+def on_mode_broadcast(payload: Dict[str, Any]):
+    """Callback when ULTRON mode or timer ticks."""
+    threadsafe_broadcast(payload)
+
+
+def on_timer_complete(kind: str, text: str):
+    """Callback when Study Timer or Outside Timer finishes."""
+    threadsafe_broadcast({
+        "type": "intervention",
+        "reason": f"{kind}_timer_complete",
+        "text": text
+    })
+
+
 guardian.set_intervention_listener(on_guardian_intervention)
 speaker.set_on_speak_listener(on_speaker_audio)
+brain.mode_manager.set_callbacks(
+    on_state_broadcast=on_mode_broadcast,
+    on_timer_complete=on_timer_complete
+)
 
 
 @asynccontextmanager
@@ -108,11 +128,13 @@ async def lifespan(app: FastAPI):
     print("[ULTRON] Booting autonomous subsystems...")
     vision.start()
     activity.start()
+    brain.mode_manager.start()
     guardian.start()
     asyncio.create_task(state_broadcast_loop())
     yield
     print("[ULTRON] Shutting down subsystems...")
     guardian.stop()
+    brain.mode_manager.stop()
     vision.stop()
     activity.stop()
 
@@ -186,11 +208,23 @@ async def chat_endpoint(req: ChatRequest):
             "action": result["action"]
         })
 
+    result["mode_state"] = brain.mode_manager.get_state()
+
     # Speak response through speaker asynchronously and track context
     context_engine.record_ultron_speech(result["reply"])
     speaker.speak(result["reply"], block=False)
 
     return result
+
+
+class TimerControlRequest(BaseModel):
+    action: str  # "pause", "resume", "stop", "reset"
+    target: str = "auto"  # "study", "outside", "auto"
+
+
+@app.post("/api/timer/control")
+async def timer_control_endpoint(req: TimerControlRequest):
+    return brain.mode_manager.control_timer(req.action, target=req.target)
 
 
 class SessionRequest(BaseModel):
@@ -204,7 +238,7 @@ async def session_endpoint(req: SessionRequest):
         guardian.start_study_session(req.subject)
     else:
         guardian.stop_study_session()
-    return {"status": "ok", "active": req.active, "subject": req.subject}
+    return {"status": "ok", "active": req.active, "subject": req.subject, "mode_state": brain.mode_manager.get_state()}
 
 
 class VoiceAlertsRequest(BaseModel):
@@ -242,6 +276,9 @@ async def status_endpoint():
     return {
         "vision": vision.get_state(),
         "activity": activity.get_state(),
+        "mode_state": brain.mode_manager.get_state(),
+        "study_summary": brain.study_engine.get_study_summary(),
+        "learned_insights": brain.learner.get_learned_study_insights(),
         "habits": db.get_all_habits(),
         "voice_alerts_enabled": guardian.voice_alerts_enabled,
         "current_voice": speaker.voice,
@@ -259,6 +296,11 @@ async def websocket_endpoint(ws: WebSocket):
     await ws.accept()
     active_websockets.append(ws)
     try:
+        # Send immediate initial mode & sensory snapshot
+        await ws.send_text(json.dumps({
+            "type": "mode_update",
+            "mode_state": brain.mode_manager.get_state()
+        }))
         while True:
             await ws.receive_text()
     except WebSocketDisconnect:
