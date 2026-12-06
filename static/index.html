@@ -3,151 +3,336 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ULTRON | Unified Adaptive AI</title>
+    <title>ULTRON | Think • Learn • Grow</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <!-- KaTeX for crystal-clear step-by-step math & numerical fractions -->
+    <!-- KaTeX for step-by-step math & numerical fractions -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
     <style>
         :root {
-            --accent-rgb: 59, 130, 246;
-            --accent-hex: #3b82f6;
+            --accent-rgb: 96, 165, 250;
+            --accent-2-rgb: 168, 85, 247;
+            --glow-color: rgba(96, 165, 250, 0.42);
         }
         body.mode-study {
-            --accent-rgb: 16, 185, 129;
-            --accent-hex: #10b981;
+            --accent-rgb: 52, 211, 153;
+            --accent-2-rgb: 56, 189, 248;
+            --glow-color: rgba(52, 211, 153, 0.45);
         }
         body.mode-coding {
-            --accent-rgb: 139, 92, 246;
-            --accent-hex: #8b5cf6;
+            --accent-rgb: 167, 139, 250;
+            --accent-2-rgb: 56, 189, 248;
+            --glow-color: rgba(167, 139, 250, 0.45);
         }
         body.mode-break {
-            --accent-rgb: 245, 158, 11;
-            --accent-hex: #f59e0b;
+            --accent-rgb: 251, 191, 36;
+            --accent-2-rgb: 244, 114, 182;
+            --glow-color: rgba(251, 191, 36, 0.42);
         }
-        @keyframes pulseGlow {
-            0%, 100% { box-shadow: 0 0 16px rgba(var(--accent-rgb), 0.35); }
-            50% { box-shadow: 0 0 32px rgba(var(--accent-rgb), 0.7); }
+
+        /* Serene Starry Night & Sakura Aurora Backdrop */
+        .cosmos-bg {
+            background:
+                radial-gradient(ellipse at 18% 12%, rgba(99, 102, 241, 0.28) 0%, transparent 48%),
+                radial-gradient(ellipse at 82% 20%, rgba(168, 85, 247, 0.24) 0%, transparent 45%),
+                radial-gradient(ellipse at 50% 88%, rgba(var(--accent-rgb), 0.22) 0%, transparent 55%),
+                linear-gradient(160deg, #050816 0%, #0b112e 46%, #13153a 100%);
         }
-        .ultron-glow { animation: pulseGlow 3.2s infinite ease-in-out; }
-        .mode-border { border-color: rgba(var(--accent-rgb), 0.32) !important; }
-        .mode-accent-bg { background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.14), rgba(15, 23, 42, 0.92)); }
+
+        /* Frosted Glassmorphism Panels */
+        .glass-card {
+            background: linear-gradient(145deg, rgba(22, 30, 66, 0.56), rgba(12, 17, 42, 0.44));
+            backdrop-filter: blur(22px);
+            -webkit-backdrop-filter: blur(22px);
+            border: 1px solid rgba(165, 190, 255, 0.22);
+            box-shadow:
+                0 12px 40px -10px rgba(0, 0, 0, 0.65),
+                inset 0 1px 0 rgba(255, 255, 255, 0.14);
+        }
+        .glass-card-accent {
+            border-color: rgba(var(--accent-rgb), 0.42);
+            box-shadow:
+                0 12px 40px -8px rgba(0, 0, 0, 0.68),
+                0 0 28px -8px var(--glow-color),
+                inset 0 1px 0 rgba(255, 255, 255, 0.18);
+        }
+        .glass-pill {
+            background: rgba(20, 28, 62, 0.58);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(175, 200, 255, 0.22);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+        }
+        .glass-tile {
+            background: linear-gradient(155deg, rgba(35, 48, 96, 0.52), rgba(18, 25, 56, 0.48));
+            backdrop-filter: blur(16px);
+            border: 1px solid rgba(170, 195, 255, 0.22);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 8px 20px rgba(0, 0, 0, 0.35);
+            transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .glass-tile:hover {
+            transform: translateY(-2px);
+            border-color: rgba(var(--accent-rgb), 0.55);
+            box-shadow: 0 10px 24px rgba(var(--accent-rgb), 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+        }
+
+        @keyframes floatSoft {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-5px); }
+        }
+        .sphere-float { animation: floatSoft 4.2s ease-in-out infinite; }
+
         ::-webkit-scrollbar { width: 5px; }
-        ::-webkit-scrollbar-track { background: #020617; }
-        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
-        .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.35rem 0; margin: 0.4rem 0; }
-        .math-prose p { margin-bottom: 0.35rem; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(148, 163, 215, 0.28); border-radius: 4px; }
+        .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.35rem 0; margin: 0.35rem 0; }
+        .math-prose p { margin-bottom: 0.3rem; }
         .math-prose p:last-child { margin-bottom: 0; }
     </style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col font-sans selection:bg-blue-600 transition-colors duration-500">
+<body class="cosmos-bg text-slate-100 min-h-screen flex flex-col font-sans selection:bg-blue-500/40 relative overflow-x-hidden">
 
-    <!-- Unified Minimal Header (No Tabs) -->
-    <header class="border-b border-slate-800/80 bg-slate-900/75 backdrop-blur-md sticky top-0 z-50 px-4 md:px-6 py-3 flex items-center justify-between">
-        <div class="flex items-center space-x-3">
-            <div id="brand-badge" class="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-cyan-400 flex items-center justify-center font-black text-white text-lg tracking-wider ultron-glow transition-all duration-500">
+    <!-- Animated Starry Night Canvas Layer -->
+    <canvas id="starfield-canvas" class="fixed inset-0 pointer-events-none z-0 opacity-85"></canvas>
+
+    <!-- Subtle Corner Sakura Silhouette & Glowing Horizon SVG -->
+    <svg class="fixed top-0 right-0 w-72 h-56 pointer-events-none z-0 opacity-25" viewBox="0 0 300 220" fill="none">
+        <path d="M300 0 C250 35 215 62 150 84 M225 48 C195 25 182 14 162 4 M192 68 C170 86 152 94 128 96" stroke="#a5b4fc" stroke-width="2.5" stroke-linecap="round"/>
+        <circle cx="152" cy="84" r="5" fill="#f9a8d4"/><circle cx="164" cy="4" r="4" fill="#fbcfe8"/>
+        <circle cx="188" cy="36" r="4.5" fill="#f9a8d4"/><circle cx="130" cy="96" r="4" fill="#fbcfe8"/>
+        <circle cx="212" cy="60" r="5" fill="#f472b6"/><circle cx="242" cy="30" r="4" fill="#fbcfe8"/>
+    </svg>
+
+    <!-- Top Unified Minimal Bar (Zero Tabs) -->
+    <header class="relative z-40 px-4 md:px-7 pt-3.5 pb-2 flex items-center justify-between gap-3 flex-wrap">
+        <!-- Brand & Dynamic Mode Indicator -->
+        <div class="flex items-center gap-3">
+            <div id="brand-badge" class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-500 to-cyan-400 flex items-center justify-center font-black text-white text-lg tracking-wider shadow-lg shadow-blue-500/35 border border-white/25 transition-all duration-500">
                 U
             </div>
             <div>
-                <h1 class="font-bold text-base md:text-lg leading-tight tracking-wide flex items-center gap-2 flex-wrap">
-                    ULTRON
-                    <span id="mode-pill" class="text-[11px] px-2.5 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 font-semibold tracking-wider transition-all duration-300">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span class="font-bold text-base md:text-lg tracking-wider text-white">ULTRON</span>
+                    <span id="mode-pill" class="text-[11px] px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-200 border border-blue-400/35 font-semibold tracking-wider">
                         COMPANION MODE
                     </span>
-                    <span id="header-timer-badge" class="hidden text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-mono font-bold">
+                    <span id="header-timer-badge" class="hidden text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 font-mono font-bold">
                         00:00
                     </span>
-                </h1>
-                <p id="mode-subtitle" class="text-[11px] text-slate-400">Unified Adaptive Companion &bull; Sumit</p>
+                </div>
+                <p id="mode-subtitle" class="text-[11px] text-indigo-200/70">Think &bull; Learn &bull; Grow &bull; Sumit</p>
             </div>
         </div>
 
-        <div class="flex items-center space-x-2">
-            <!-- Camera Toggle -->
-            <button id="toggle-camera-btn" onclick="toggleCamera()" class="px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 transition flex items-center gap-1.5 text-slate-300">
-                <i class="fa-solid fa-video"></i> <span class="hidden sm:inline">Vision</span>
+        <!-- Live Date & Time Glass Pill -->
+        <div class="hidden md:flex glass-pill px-4 py-1.5 rounded-full items-center gap-2 text-xs text-slate-200 font-medium">
+            <i class="fa-regular fa-calendar text-cyan-300"></i>
+            <span id="live-datetime">--</span>
+        </div>
+
+        <!-- Compact Right Controls -->
+        <div class="flex items-center gap-2 relative">
+            <button id="toggle-camera-btn" onclick="toggleCamera()" class="glass-pill px-3 py-1.5 text-xs font-medium rounded-full hover:border-cyan-400/50 transition flex items-center gap-1.5 text-slate-200">
+                <i class="fa-solid fa-video text-cyan-300"></i> <span class="hidden sm:inline">Vision</span>
             </button>
 
-            <!-- Socket Status -->
-            <span id="socket-status" class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+            <button onclick="toggleSettingsPopover()" class="glass-pill w-8 h-8 rounded-full hover:border-cyan-400/50 transition flex items-center justify-center text-slate-200" title="Voice & Audio Settings">
+                <i class="fa-solid fa-sliders text-xs"></i>
+            </button>
+
+            <span id="socket-status" class="glass-pill inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium text-emerald-300">
                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse"></span> Online
             </span>
+
+            <div class="relative w-8 h-8 rounded-full bg-gradient-to-tr from-indigo-600 to-purple-500 border border-white/25 flex items-center justify-center text-xs font-bold text-white shadow">
+                S
+                <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-slate-950"></span>
+            </div>
+
+            <!-- Compact Voice & Audio Popover (hidden by default to keep UI super clean) -->
+            <div id="settings-popover" class="hidden absolute right-0 top-11 w-64 glass-card rounded-2xl p-3.5 z-50 space-y-2.5 text-xs">
+                <div class="flex items-center justify-between border-b border-white/10 pb-1.5">
+                    <span class="font-semibold text-slate-200"><i class="fa-solid fa-volume-high text-cyan-300 mr-1.5"></i>Voice & Audio</span>
+                    <button onclick="toggleSettingsPopover()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+                <div>
+                    <label class="block text-[10px] text-slate-400 mb-1">Voice Model</label>
+                    <select id="voice-select" onchange="changeVoice(this.value)" class="w-full bg-slate-950/80 border border-white/15 rounded-lg px-2 py-1.5 text-slate-200 focus:outline-none">
+                        <option value="en-US-BrianMultilingualNeural">Brian (Warm Neural)</option>
+                        <option value="en-US-ChristopherNeural">Christopher (Engaging)</option>
+                        <option value="en-US-GuyNeural">Guy (Casual Male)</option>
+                        <option value="local-piper">Piper (100% Offline)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-[10px] text-slate-400 mb-1">Audio Output</label>
+                    <select id="audio-dest-select" onchange="changeAudioTarget(this.value)" class="w-full bg-slate-950/80 border border-white/15 rounded-lg px-2 py-1.5 text-slate-200 focus:outline-none">
+                        <option value="browser" selected>Browser Audio (No Echo)</option>
+                        <option value="laptop">Laptop Speakers</option>
+                        <option value="both">Both (Browser & Laptop)</option>
+                        <option value="mute">Mute Voice</option>
+                    </select>
+                </div>
+                <div class="pt-1 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-300">
+                    <span>Presence: <strong id="val-presence" class="text-emerald-300">Checking</strong></span>
+                    <span id="val-fatigue" class="capitalize text-cyan-300">Normal</span>
+                </div>
+            </div>
         </div>
     </header>
 
-    <!-- HTTPS Advisory Banner (only when needed for mobile mic) -->
-    <div id="https-banner" class="hidden bg-gradient-to-r from-blue-900/60 to-indigo-900/60 border-b border-blue-500/30 px-4 py-1.5 text-xs flex items-center justify-between text-blue-200">
+    <!-- HTTPS Advisory Banner (shown only on plain HTTP for phone mic reminder) -->
+    <div id="https-banner" class="hidden relative z-30 mx-4 md:mx-7 mt-1 glass-pill border-cyan-400/30 rounded-xl px-4 py-1.5 text-xs flex items-center justify-between text-blue-100">
         <div class="flex items-center gap-2">
-            <i class="fa-solid fa-shield-halved text-cyan-400"></i>
+            <i class="fa-solid fa-shield-halved text-cyan-300"></i>
             <span>Using HTTP. Switch to <strong>HTTPS (8443)</strong> for live phone microphone support.</span>
         </div>
-        <a id="https-link" href="#" class="px-2.5 py-0.5 rounded bg-blue-600 hover:bg-blue-500 text-white font-semibold transition text-[11px]">
+        <a id="https-link" href="#" class="px-2.5 py-0.5 rounded-lg bg-blue-600/80 hover:bg-blue-500 text-white font-semibold transition text-[11px]">
             Use HTTPS
         </a>
     </div>
 
-    <!-- Single Unified Workspace -->
-    <main class="flex-1 max-w-7xl w-full mx-auto p-3 md:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+    <!-- Unified Workspace (Tab-Free, Single Cohesive Experience) -->
+    <main class="relative z-20 flex-1 max-w-7xl w-full mx-auto px-4 md:px-7 py-3 grid grid-cols-1 lg:grid-cols-12 gap-5">
 
-        <!-- Left Column: Contextual Atmosphere, Live Timers, Vision & Activity Stream (4 Cols) -->
-        <div class="lg:col-span-4 space-y-4 flex flex-col">
+        <!-- LEFT/CENTER MAIN STAGE (8 Cols): Greeting + Glowing Orbital Sphere + Quick Tiles + Dialogue -->
+        <div class="lg:col-span-8 flex flex-col gap-4">
 
-            <!-- Contextual Timer Capsule (Appears automatically in Study Mode or when Outside Timer runs) -->
-            <div id="timers-panel" class="hidden space-y-3">
-                <!-- Study Mode Integrated Timer -->
-                <div id="study-timer-card" class="hidden mode-accent-bg border mode-border rounded-2xl p-4 shadow-lg space-y-2.5">
-                    <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
-                            <i class="fa-solid fa-graduation-cap"></i>
-                            <span id="study-timer-label">Study Timer</span>
-                        </span>
-                        <span id="study-timer-status" class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold">FOCUS</span>
-                    </div>
-                    <div class="flex items-end justify-between">
-                        <div id="study-timer-clock" class="text-3xl font-mono font-black tracking-wider text-white">30:00</div>
-                        <div class="flex items-center gap-1.5">
-                            <button id="study-pause-btn" onclick="toggleTimerPause('study')" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center text-xs transition" title="Pause/Resume">
-                                <i class="fa-solid fa-pause"></i>
-                            </button>
-                            <button onclick="controlTimerApi('stop', 'study')" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-rose-900/60 border border-slate-700 text-slate-300 hover:text-rose-300 flex items-center justify-center text-xs transition" title="Finish Session">
-                                <i class="fa-solid fa-stop"></i>
-                            </button>
-                        </div>
-                    </div>
-                    <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                        <div id="study-timer-bar" class="h-full bg-gradient-to-r from-emerald-500 to-cyan-400 transition-all duration-500" style="width: 100%;"></div>
+            <!-- Hero Header: Dynamic Greeting + Interactive Glowing Orbital Sphere -->
+            <div class="glass-card glass-card-accent rounded-3xl px-5 py-4 flex flex-col md:flex-row items-center justify-between gap-4 relative overflow-hidden">
+                <!-- Greeting & Motivational Quote -->
+                <div class="space-y-2 text-center md:text-left z-10 flex-1">
+                    <h2 id="greeting-title" class="text-2xl md:text-3xl font-extrabold tracking-tight text-white">
+                        Good Evening, <span class="bg-gradient-to-r from-cyan-300 via-blue-300 to-purple-300 bg-clip-text text-transparent">Sumit!</span>
+                    </h2>
+                    <div class="h-0.5 w-32 mx-auto md:mx-0 rounded-full bg-gradient-to-r from-cyan-400 via-purple-400 to-transparent opacity-80"></div>
+                    <p id="greeting-sub" class="text-xs md:text-sm text-indigo-100/80 max-w-md leading-relaxed">
+                        Keep going... Your dreams are closer than you think. ✨
+                    </p>
+
+                    <!-- Quick Action Glass Tiles (No tabs — direct voice/chat shortcuts) -->
+                    <div class="pt-2 grid grid-cols-4 gap-2 max-w-md mx-auto md:mx-0">
+                        <button onclick="quickPrompt('Explain a core concept in ' + (activeModeState.subject || 'Physics'))" class="glass-tile rounded-2xl py-2 px-1.5 flex flex-col items-center gap-1 text-center">
+                            <span class="w-7 h-7 rounded-xl bg-blue-500/25 border border-blue-400/35 flex items-center justify-center text-cyan-300 text-xs">
+                                <i class="fa-solid fa-book-open"></i>
+                            </span>
+                            <span class="text-[10px] font-medium text-slate-200 leading-tight">Ask Concept</span>
+                        </button>
+                        <button onclick="quickSend('start study mode')" class="glass-tile rounded-2xl py-2 px-1.5 flex flex-col items-center gap-1 text-center">
+                            <span class="w-7 h-7 rounded-xl bg-emerald-500/25 border border-emerald-400/35 flex items-center justify-center text-emerald-300 text-xs">
+                                <i class="fa-solid fa-graduation-cap"></i>
+                            </span>
+                            <span class="text-[10px] font-medium text-slate-200 leading-tight">Study Mode</span>
+                        </button>
+                        <button onclick="quickPrompt('Solve step-by-step: ')" class="glass-tile rounded-2xl py-2 px-1.5 flex flex-col items-center gap-1 text-center">
+                            <span class="w-7 h-7 rounded-xl bg-purple-500/25 border border-purple-400/35 flex items-center justify-center text-purple-300 text-xs">
+                                <i class="fa-solid fa-square-root-variable"></i>
+                            </span>
+                            <span class="text-[10px] font-medium text-slate-200 leading-tight">Solve Doubt</span>
+                        </button>
+                        <button onclick="quickSend('quiz me')" class="glass-tile rounded-2xl py-2 px-1.5 flex flex-col items-center gap-1 text-center">
+                            <span class="w-7 h-7 rounded-xl bg-amber-500/25 border border-amber-400/35 flex items-center justify-center text-amber-300 text-xs">
+                                <i class="fa-solid fa-bolt"></i>
+                            </span>
+                            <span class="text-[10px] font-medium text-slate-200 leading-tight">Take Quiz</span>
+                        </button>
                     </div>
                 </div>
 
-                <!-- Standalone / Outside Timer -->
-                <div id="outside-timer-card" class="hidden bg-slate-900/90 border border-amber-500/35 rounded-2xl p-3.5 shadow-lg space-y-2">
-                    <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                            <i class="fa-solid fa-stopwatch"></i>
-                            <span id="outside-timer-label">Outside Timer</span>
-                        </span>
-                        <div class="flex items-center gap-1.5">
-                            <button id="outside-pause-btn" onclick="toggleTimerPause('outside')" class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 flex items-center justify-center text-[11px]" title="Pause/Resume">
-                                <i class="fa-solid fa-pause"></i>
-                            </button>
-                            <button onclick="controlTimerApi('stop', 'outside')" class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-rose-900/60 border border-slate-700 text-slate-300 flex items-center justify-center text-[11px]" title="Cancel Timer">
-                                <i class="fa-solid fa-xmark"></i>
-                            </button>
-                        </div>
+                <!-- Central Hero Glowing Orbital ULTRON Sphere -->
+                <div class="flex flex-col items-center justify-center shrink-0 relative z-10">
+                    <!-- Floating Glass Speech Bubble -->
+                    <div id="sphere-bubble" class="glass-pill px-3 py-1 rounded-2xl text-[11px] text-slate-100 font-medium mb-1 max-w-[210px] truncate shadow-lg">
+                        How can I help you today? 😊
                     </div>
-                    <div id="outside-timer-clock" class="text-2xl font-mono font-bold text-amber-200">05:00</div>
-                    <div class="w-full h-1 bg-slate-800 rounded-full overflow-hidden">
-                        <div id="outside-timer-bar" class="h-full bg-amber-400 transition-all duration-500" style="width: 100%;"></div>
+
+                    <!-- Interactive Sphere Canvas (Click to Toggle Live Hands-Free Voice) -->
+                    <div onclick="toggleLiveSphereFromOrb()" class="relative cursor-pointer sphere-float group" title="Tap Sphere to Start / Stop Live Voice Call">
+                        <canvas id="sphere-canvas" width="166" height="148" class="block"></canvas>
+                        <div id="sphere-glow-ring" class="absolute inset-4 rounded-full bg-cyan-500/25 blur-2xl pointer-events-none transition-all duration-300"></div>
+                    </div>
+
+                    <div class="flex items-center gap-2 -mt-1 text-[10px]">
+                        <span id="sphere-status-dot" class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
+                        <span id="sphere-status-text" class="font-semibold text-cyan-200/90 tracking-wider uppercase">TAP ORB FOR LIVE VOICE</span>
                     </div>
                 </div>
             </div>
 
-            <!-- Collapsible Vision Camera Feed -->
-            <div id="camera-container" class="bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden shadow-xl hidden">
-                <div class="px-3.5 py-2 bg-slate-800/60 flex items-center justify-between border-b border-slate-800 text-xs text-slate-300">
-                    <span class="flex items-center gap-2"><i class="fa-solid fa-eye text-cyan-400"></i> Vision Feed</span>
+            <!-- Unified Dialogue Card (Step-by-step KaTeX Math + Natural Conversation) -->
+            <div class="glass-card rounded-3xl flex flex-col flex-1 min-h-[380px] max-h-[500px] overflow-hidden">
+                <!-- Dialogue Sub-header -->
+                <div class="px-5 py-2.5 border-b border-white/10 flex items-center justify-between text-xs">
+                    <div class="flex items-center gap-2">
+                        <span id="status-bubble" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                        <span id="status-label" class="font-semibold text-slate-200">Unified Companion & Study Mentor</span>
+                    </div>
+                    <div class="flex items-center gap-3 text-slate-400">
+                        <span id="audio-indicator" class="hidden text-cyan-300 items-center gap-1.5 font-medium">
+                            <i class="fa-solid fa-volume-high animate-bounce"></i> Speaking...
+                        </span>
+                        <button onclick="clearChat()" class="hover:text-white transition" title="Clear Chat"><i class="fa-solid fa-trash-can"></i></button>
+                    </div>
+                </div>
+
+                <!-- Messages Stream -->
+                <div id="messages-container" class="flex-1 p-4 md:p-5 overflow-y-auto space-y-3.5 text-sm">
+                    <div class="flex items-start gap-3">
+                        <div class="w-8 h-8 rounded-xl bg-blue-500/25 border border-blue-400/35 flex items-center justify-center text-cyan-300 text-xs font-bold shrink-0 mt-0.5">
+                            U
+                        </div>
+                        <div class="bg-slate-900/55 border border-white/15 rounded-2xl rounded-tl-sm px-4 py-2.5 text-slate-100 max-w-[85%] shadow-sm leading-relaxed">
+                            Hey Sumit! Ready whenever you are—tap the glowing orb or <strong>Live Call</strong> to talk hands-free, say <strong>"Start study mode on Physics"</strong>, or ask any math numerical step-by-step.
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Bottom Frosted Input / Live Voice Bar -->
+                <div class="p-3 border-t border-white/10 bg-slate-950/45">
+                    <div id="text-input-bar" class="flex items-center gap-2">
+                        <input id="user-input" type="text" autocomplete="off"
+                               onkeydown="if(event.key==='Enter') sendMessage(event)"
+                               placeholder="Ask Ultron to start study mode, solve a math numerical, pull GitHub study repos, or control your PC..."
+                               class="flex-1 bg-slate-900/70 border border-white/15 rounded-2xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-400 focus:outline-none focus:border-cyan-400/60 transition">
+
+                        <button type="button" id="mic-btn" onclick="toggleVoiceInputOnce()" class="w-10 h-10 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 border border-white/15 flex items-center justify-center text-slate-200 transition" title="Single Voice Input">
+                            <i class="fa-solid fa-microphone"></i>
+                        </button>
+
+                        <button type="button" id="send-btn" onclick="sendMessage(event)" class="w-10 h-10 rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white flex items-center justify-center transition shadow-lg shadow-blue-500/30" title="Send Message">
+                            <i class="fa-solid fa-paper-plane"></i>
+                        </button>
+
+                        <button type="button" id="live-voice-btn" onclick="enterLiveSphereMode()" class="px-3.5 h-10 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 text-xs font-bold transition flex items-center gap-1.5 shadow-lg shadow-emerald-500/25" title="Enter Live Hands-Free Voice">
+                            <i class="fa-solid fa-headset text-sm"></i>
+                            <span class="hidden sm:inline">Live Call</span>
+                        </button>
+                    </div>
+
+                    <!-- Live Voice Control Strip (shown during active hands-free call) -->
+                    <div id="live-call-bar" class="hidden flex items-center justify-between px-2 py-1 text-xs">
+                        <div class="flex items-center gap-2 text-emerald-300 font-semibold">
+                            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
+                            <span>Hands-Free Live Voice Active &bull; Speak freely (say "stop" anytime to interrupt)</span>
+                        </div>
+                        <button onclick="exitLiveSphereMode()" class="px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 border border-white/15 text-slate-200 flex items-center gap-1.5">
+                            <i class="fa-solid fa-keyboard"></i> Switch to Text
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- RIGHT CONTEXTUAL STACK (4 Cols): Focus Timer Card, Progress Ring, AI Insight & Live Context -->
+        <div class="lg:col-span-4 flex flex-col gap-4">
+
+            <!-- Collapsible Live Vision Camera Feed -->
+            <div id="camera-container" class="glass-card rounded-3xl overflow-hidden hidden">
+                <div class="px-4 py-2 bg-white/5 flex items-center justify-between border-b border-white/10 text-xs text-slate-200">
+                    <span class="flex items-center gap-2"><i class="fa-solid fa-eye text-cyan-300"></i> Vision Perception</span>
                     <button onclick="toggleCamera()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
                 </div>
                 <div class="relative aspect-video bg-black flex items-center justify-center">
@@ -155,137 +340,107 @@
                 </div>
             </div>
 
-            <!-- Live Context, Study Resources & Action Stream -->
-            <div class="bg-slate-900/85 border border-slate-800/90 rounded-2xl p-4 shadow-lg space-y-3 flex-1 flex flex-col min-h-[220px]">
-                <div class="flex items-center justify-between border-b border-slate-800/80 pb-2">
-                    <h3 class="text-[11px] font-bold uppercase tracking-wider text-slate-300 flex items-center gap-2">
-                        <i class="fa-solid fa-sparkles text-cyan-400"></i> Live Context & Study Feed
-                    </h3>
-                    <span id="task-badge" class="px-2 py-0.5 text-[10px] font-mono rounded bg-slate-800 text-slate-400">
-                        Standby
-                    </span>
-                </div>
-
-                <div id="action-feed-container" class="space-y-2.5 overflow-y-auto text-xs flex-1 max-h-[340px]">
-                    <div class="text-slate-400/90 p-3 bg-slate-950/50 rounded-xl border border-slate-800/60 leading-relaxed space-y-1.5">
-                        <div class="font-semibold text-slate-300">Speak naturally—no tabs needed:</div>
-                        <div class="text-[11px] text-slate-400">&bull; <em>"Start study mode on Physics for 40 minutes"</em></div>
-                        <div class="text-[11px] text-slate-400">&bull; <em>"Find study resources for Machine Learning"</em></div>
-                        <div class="text-[11px] text-slate-400">&bull; <em>"Quiz me on calculus"</em> or <em>"Set an outside timer for 10 mins"</em></div>
+            <!-- Focus Mode & Integrated/Outside Timer Card (Sprout Progress Ring Design) -->
+            <div class="glass-card glass-card-accent rounded-3xl p-4 space-y-3">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-200">
+                        <i class="fa-solid fa-stopwatch text-cyan-300"></i>
+                        <span id="focus-card-title">Focus Mode</span>
                     </div>
-                </div>
-            </div>
-
-            <!-- Compact Sensory & Voice Controls -->
-            <div class="bg-slate-900/85 border border-slate-800/90 rounded-2xl p-3.5 shadow-lg space-y-3">
-                <div class="flex items-center justify-between text-xs border-b border-slate-800/70 pb-2.5">
-                    <div class="flex items-center gap-2">
-                        <i class="fa-solid fa-user-check text-slate-500"></i>
-                        <span id="val-presence" class="font-semibold text-slate-200">Checking...</span>
-                        <span id="val-last-seen" class="text-[11px] text-slate-500">--</span>
-                    </div>
-                    <div class="flex items-center gap-1.5">
-                        <span id="val-fatigue" class="font-semibold text-emerald-400 capitalize">Normal</span>
-                        <span class="text-slate-600">&bull;</span>
-                        <span id="val-eyes" class="text-[11px] text-slate-400">Alert</span>
-                    </div>
+                    <span id="study-timer-status" class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-slate-300 font-semibold">READY</span>
                 </div>
 
-                <div class="grid grid-cols-2 gap-2.5 text-[11px]">
-                    <select id="voice-select" onchange="changeVoice(this.value)" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 focus:outline-none focus:border-blue-500">
-                        <option value="en-US-BrianMultilingualNeural">Voice: Brian (Neural)</option>
-                        <option value="en-US-ChristopherNeural">Voice: Christopher</option>
-                        <option value="en-US-GuyNeural">Voice: Guy</option>
-                        <option value="local-piper">Voice: Piper (Offline)</option>
-                    </select>
-
-                    <select id="audio-dest-select" onchange="changeAudioTarget(this.value)" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-2 py-1.5 text-slate-300 focus:outline-none focus:border-blue-500">
-                        <option value="browser" selected>Audio: Browser</option>
-                        <option value="laptop">Audio: Laptop</option>
-                        <option value="both">Audio: Both</option>
-                        <option value="mute">Audio: Muted</option>
-                    </select>
-                </div>
-            </div>
-
-        </div>
-
-        <!-- Right Column: Unified Conversation, Math Step Renderer & 3D Reactive Sphere (8 Cols) -->
-        <div id="main-chat-card" class="lg:col-span-8 bg-slate-900/90 border mode-border rounded-2xl flex flex-col h-[700px] shadow-2xl overflow-hidden transition-all duration-500">
-            <!-- Chat Header -->
-            <div class="px-5 py-3 border-b border-slate-800/80 bg-slate-900/70 flex items-center justify-between">
-                <div class="flex items-center space-x-2.5">
-                    <div id="status-bubble" class="w-2.5 h-2.5 rounded-full bg-emerald-400"></div>
-                    <span id="status-label" class="font-semibold text-sm text-slate-200">Unified Companion & Study Mentor</span>
-                </div>
-                <div class="text-xs text-slate-400 flex items-center gap-3">
-                    <span id="audio-indicator" class="hidden text-cyan-400 items-center gap-1.5 font-medium">
-                        <i class="fa-solid fa-volume-high animate-bounce"></i> Speaking...
-                    </span>
-                    <button onclick="clearChat()" class="hover:text-slate-200 transition" title="Clear Chat"><i class="fa-solid fa-trash-can"></i></button>
-                </div>
-            </div>
-
-            <!-- Messages Stream Area -->
-            <div id="messages-container" class="flex-1 p-4 md:p-5 overflow-y-auto space-y-4 text-sm">
-                <div class="flex items-start gap-3">
-                    <div class="w-8 h-8 rounded-lg bg-blue-600/30 border border-blue-500/40 flex items-center justify-center text-blue-400 text-xs font-bold shrink-0 mt-0.5">
-                        U
-                    </div>
-                    <div class="bg-slate-800/80 border border-slate-700/60 rounded-2xl rounded-tl-sm px-4 py-2.5 text-slate-200 max-w-[85%] shadow-sm leading-relaxed">
-                        Hey Sumit! I'm upgraded and unified—no tabs or clutter. Say <strong>"Start study mode"</strong>, ask any step-by-step numerical, pull GitHub study resources, or tap <strong>Live Call</strong> to talk hands-free!
-                    </div>
-                </div>
-            </div>
-
-            <!-- BOTTOM AREA: Morphing Input Bar / 3D Voice Sphere -->
-            <div class="p-3 md:p-4 border-t border-slate-800/80 bg-slate-950/90 relative">
-
-                <!-- 1. STANDARD TEXT INPUT BAR -->
-                <div id="text-input-bar" class="flex items-center gap-2">
-                    <input id="user-input" type="text" autocomplete="off"
-                           onkeydown="if(event.key==='Enter') sendMessage(event)"
-                           placeholder="Ask Ultron to start study mode, solve a math problem step-by-step, or control your PC..."
-                           class="flex-1 bg-slate-900 border border-slate-700/80 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition">
-
-                    <button type="button" id="mic-btn" onclick="toggleVoiceInputOnce()" class="w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-center text-slate-300 hover:text-white transition" title="Single Voice Input">
-                        <i class="fa-solid fa-microphone"></i>
-                    </button>
-
-                    <button type="button" id="send-btn" onclick="sendMessage(event)" class="w-10 h-10 rounded-xl bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center transition shadow-md shadow-blue-600/30" title="Send Message">
-                        <i class="fa-solid fa-paper-plane"></i>
-                    </button>
-
-                    <!-- LIVE HANDS-FREE BUTTON -->
-                    <button type="button" id="live-voice-btn" onclick="enterLiveSphereMode()" class="px-3.5 h-10 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-400 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-lg shadow-emerald-600/30" title="Enter Live Voice Sphere Call">
-                        <i class="fa-solid fa-headset text-sm"></i>
-                        <span class="hidden sm:inline">Live Call</span>
-                    </button>
-                </div>
-
-                <!-- 2. INTERACTIVE ANIMATED 3D VOICE SPHERE -->
-                <div id="sphere-container" class="hidden flex flex-col items-center justify-center py-3 space-y-3">
-                    <div class="flex items-center justify-between w-full px-2 text-xs">
-                        <div class="flex items-center gap-2">
-                            <span id="sphere-status-dot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                            <span id="sphere-status-text" class="font-bold text-emerald-300 tracking-wide">LISTENING TO YOU...</span>
+                <div class="flex items-center justify-between gap-3">
+                    <div class="space-y-2 flex-1">
+                        <div id="study-timer-clock" class="text-3xl font-mono font-black tracking-wider text-white">30:00</div>
+                        <div id="study-timer-label" class="text-[11px] text-indigo-200/75 truncate">Adaptive Study Block</div>
+                        <div class="flex items-center gap-2 pt-0.5">
+                            <button id="focus-primary-btn" onclick="handleFocusPrimaryBtn()" class="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-500 hover:from-blue-500 hover:to-indigo-400 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-md shadow-blue-500/25">
+                                <i class="fa-solid fa-play text-[10px]"></i> Start
+                            </button>
+                            <button id="focus-stop-btn" onclick="controlTimerApi('stop', 'study')" class="hidden px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-rose-500/30 border border-white/15 text-slate-200 text-xs transition" title="Finish Session">
+                                <i class="fa-solid fa-stop text-[10px]"></i>
+                            </button>
                         </div>
-                        <button onclick="exitLiveSphereMode()" class="text-slate-400 hover:text-white text-xs px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 flex items-center gap-1.5">
-                            <i class="fa-solid fa-keyboard"></i> Switch to Text
+                    </div>
+
+                    <!-- Circular SVG Ring wrapping Glowing Sprout -->
+                    <div class="relative w-20 h-20 flex items-center justify-center shrink-0">
+                        <svg class="w-20 h-20 -rotate-90" viewBox="0 0 80 80">
+                            <circle cx="40" cy="40" r="33" stroke="rgba(255,255,255,0.12)" stroke-width="6" fill="none"/>
+                            <circle id="focus-ring-arc" cx="40" cy="40" r="33" stroke="#34d399" stroke-width="6" stroke-linecap="round" fill="none"
+                                    stroke-dasharray="207.35" stroke-dashoffset="0" class="transition-all duration-500"/>
+                        </svg>
+                        <div class="absolute inset-0 flex items-center justify-center">
+                            <span class="text-2xl drop-shadow-[0_0_10px_rgba(52,211,153,0.65)]">🌱</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Independent Outside Timer Strip (only appears if active!) -->
+                <div id="outside-timer-card" class="hidden pt-2.5 border-t border-white/10 flex items-center justify-between text-xs">
+                    <div class="flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+                        <span id="outside-timer-label" class="text-amber-200 font-semibold">Outside Timer</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span id="outside-timer-clock" class="font-mono font-bold text-amber-300">05:00</span>
+                        <button id="outside-pause-btn" onclick="toggleTimerPause('outside')" class="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-[10px]">
+                            <i class="fa-solid fa-pause"></i>
+                        </button>
+                        <button onclick="controlTimerApi('stop', 'outside')" class="w-6 h-6 rounded-lg bg-white/10 hover:bg-rose-500/40 flex items-center justify-center text-[10px]">
+                            <i class="fa-solid fa-xmark"></i>
                         </button>
                     </div>
+                </div>
+            </div>
 
-                    <div class="relative flex items-center justify-center">
-                        <canvas id="sphere-canvas" width="140" height="140" class="cursor-pointer"></canvas>
-                        <div id="sphere-glow-ring" class="absolute w-20 h-20 rounded-full bg-cyan-500/20 blur-xl pointer-events-none transition-all duration-300"></div>
-                    </div>
-
-                    <div id="sphere-hint" class="text-[11px] text-slate-400 text-center">
-                        Speak naturally. ULTRON adapts modes & responds in real time.
-                    </div>
+            <!-- Your Progress Card (Live Study Focus Ring & Flashcards) -->
+            <div class="glass-card rounded-3xl p-4 space-y-2.5">
+                <div class="flex items-center justify-between text-xs">
+                    <span class="font-bold text-slate-200 flex items-center gap-1.5">
+                        <i class="fa-solid fa-arrow-trend-up text-cyan-300"></i> Your Progress
+                    </span>
+                    <button onclick="quickSend('show my study progress')" class="text-[11px] text-cyan-300 hover:underline">Report &rarr;</button>
                 </div>
 
+                <div class="flex items-center gap-4">
+                    <div class="relative w-16 h-16 flex items-center justify-center shrink-0">
+                        <svg class="w-16 h-16 -rotate-90" viewBox="0 0 64 64">
+                            <circle cx="32" cy="32" r="26" stroke="rgba(255,255,255,0.12)" stroke-width="6" fill="none"/>
+                            <circle id="progress-ring-arc" cx="32" cy="32" r="26" stroke="#38bdf8" stroke-width="6" stroke-linecap="round" fill="none"
+                                    stroke-dasharray="163.36" stroke-dashoffset="20"/>
+                        </svg>
+                        <span id="progress-pct-text" class="absolute text-sm font-bold text-white">100%</span>
+                    </div>
+
+                    <div class="space-y-1 text-xs flex-1">
+                        <div class="text-slate-200 font-semibold"><span id="prog-sessions">0</span> Sessions Completed</div>
+                        <div class="text-indigo-200/80 text-[11px]"><i class="fa-solid fa-clock text-cyan-300 mr-1"></i> <span id="prog-minutes">0</span> mins studied</div>
+                        <div class="text-amber-300/90 text-[11px]"><i class="fa-solid fa-layer-group mr-1"></i> <span id="prog-cards">0</span> SM-2 cards due</div>
+                    </div>
+                </div>
             </div>
+
+            <!-- ULTRON AI Insight + Dynamic Live Context Stream -->
+            <div class="glass-card rounded-3xl p-4 space-y-3 flex-1 flex flex-col min-h-[210px]">
+                <div class="flex items-center justify-between border-b border-white/10 pb-2">
+                    <span class="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                        <i class="fa-solid fa-lightbulb text-amber-300"></i> ULTRON AI Insight & Feed
+                    </span>
+                    <span id="task-badge" class="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-cyan-200 font-mono">LIVE</span>
+                </div>
+
+                <!-- Dynamic Insight Callout -->
+                <div id="ai-insight-box" class="p-2.5 rounded-2xl bg-white/5 border border-white/10 text-xs text-slate-200 leading-relaxed flex items-start gap-2.5">
+                    <span class="text-cyan-300 mt-0.5"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
+                    <span id="ai-insight-text">Observing your focus routine. Say "find study resources for Physics" or "start study mode" anytime!</span>
+                </div>
+
+                <!-- Dynamic Action / Study Resource Cards -->
+                <div id="action-feed-container" class="space-y-2.5 overflow-y-auto text-xs flex-1 max-h-[240px]"></div>
+            </div>
+
         </div>
 
     </main>
@@ -303,8 +458,79 @@
         let lastUltronReply = "";
         let sphereAnimationId = null;
         let sphereMode = "idle";
-        let activeModeState = { mode: "companion", subject: "General" };
+        let activeModeState = { mode: "companion", subject: "General", preferred_study_min: 30, study_timer: {}, outside_timer: {} };
 
+        // ==========================================
+        // STARRY NIGHT ANIMATED BACKGROUND
+        // ==========================================
+        function initStarfield() {
+            const canvas = document.getElementById('starfield-canvas');
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            let stars = [];
+
+            function resize() {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+                stars = Array.from({length: 85}, () => ({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * canvas.height,
+                    r: Math.random() * 1.4 + 0.3,
+                    a: Math.random(),
+                    da: (Math.random() - 0.5) * 0.015
+                }));
+            }
+            window.addEventListener('resize', resize);
+            resize();
+
+            function draw() {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                for (const s of stars) {
+                    s.a += s.da;
+                    if (s.a > 0.95 || s.a < 0.15) s.da *= -1;
+                    ctx.fillStyle = `rgba(210, 225, 255, ${s.a})`;
+                    ctx.beginPath();
+                    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                requestAnimationFrame(draw);
+            }
+            draw();
+        }
+
+        function updateLiveClockAndGreeting() {
+            const now = new Date();
+            const dtEl = document.getElementById('live-datetime');
+            if (dtEl) {
+                dtEl.textContent = now.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+                    + ' • ' + now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+            }
+            const hr = now.getHours();
+            const greet = hr < 12 ? 'Good Morning' : hr < 17 ? 'Good Afternoon' : 'Good Evening';
+            const gEl = document.getElementById('greeting-title');
+            if (gEl) {
+                gEl.innerHTML = `${greet}, <span class="bg-gradient-to-r from-cyan-300 via-blue-300 to-purple-300 bg-clip-text text-transparent">Sumit!</span>`;
+            }
+        }
+
+        function toggleSettingsPopover() {
+            document.getElementById('settings-popover').classList.toggle('hidden');
+        }
+
+        function quickPrompt(prefix) {
+            const inp = document.getElementById('user-input');
+            inp.value = prefix;
+            inp.focus();
+        }
+
+        function quickSend(msg) {
+            document.getElementById('user-input').value = msg;
+            sendMessage(null);
+        }
+
+        // ==========================================
+        // WEBSOCKET REAL-TIME SYNC
+        // ==========================================
         function connectWebSocket() {
             const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             const wsUrl = `${proto}//${window.location.host}/ws`;
@@ -313,12 +539,10 @@
             ws.onopen = () => {
                 document.getElementById('socket-status').innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse"></span> Online';
             };
-
             ws.onclose = () => {
                 document.getElementById('socket-status').innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-rose-400 mr-1.5"></span> Reconnecting...';
                 setTimeout(connectWebSocket, 2000);
             };
-
             ws.onmessage = (event) => {
                 const data = JSON.parse(event.data);
                 if (data.type === 'state_update') {
@@ -328,15 +552,21 @@
                 } else if (data.type === 'intervention') {
                     appendMessage('ultron', data.text, true);
                     lastUltronReply = data.text;
+                    updateOrbBubble(data.text);
                 } else if (data.type === 'audio_playback') {
                     playBrowserAudio(data.audio_base64);
                 } else if (data.type === 'action_execution') {
                     renderVisualAction(data.action);
-                    if (data.action && data.action.mode_state) {
-                        applyModeAndTimers(data.action.mode_state);
-                    }
+                    if (data.action && data.action.mode_state) applyModeAndTimers(data.action.mode_state);
                 }
             };
+        }
+
+        function updateOrbBubble(txt) {
+            const b = document.getElementById('sphere-bubble');
+            if (b && txt) {
+                b.textContent = txt.length > 48 ? txt.slice(0, 45) + '...' : txt;
+            }
         }
 
         function formatMMSS(sec) {
@@ -354,7 +584,6 @@
             const mode = ms.mode || "companion";
             const subj = ms.subject || "General";
 
-            // 1. Transform Unified Body Theme without tabs
             document.body.classList.remove("mode-study", "mode-coding", "mode-break");
             const pill = document.getElementById('mode-pill');
             const badge = document.getElementById('brand-badge');
@@ -365,88 +594,108 @@
             if (mode === "study") {
                 document.body.classList.add("mode-study");
                 pill.textContent = `STUDY MODE • ${subj.toUpperCase()}`;
-                pill.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold tracking-wider";
-                badge.className = "w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-400 flex items-center justify-center font-black text-white text-lg tracking-wider ultron-glow";
+                pill.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 border border-emerald-400/40 font-bold tracking-wider";
+                badge.className = "w-10 h-10 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center font-black text-white text-lg tracking-wider shadow-lg shadow-emerald-500/35 border border-white/25 transition-all duration-500";
                 sub.textContent = `Deep Study Active: ${subj} • Integrated Focus Timer`;
                 statusLabel.textContent = `Study Companion — ${subj}`;
                 inputEl.placeholder = `Ask about ${subj}, step-by-step numericals, "quiz me", or "find study resources"...`;
             } else if (mode === "coding") {
                 document.body.classList.add("mode-coding");
                 pill.textContent = "CODING MODE";
-                pill.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300 border border-violet-500/40 font-bold tracking-wider";
-                badge.className = "w-9 h-9 rounded-xl bg-gradient-to-tr from-violet-600 to-indigo-400 flex items-center justify-center font-black text-white text-lg tracking-wider ultron-glow";
-                sub.textContent = "Developer & Debugging Companion";
+                pill.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-violet-500/25 text-violet-200 border border-violet-400/40 font-bold tracking-wider";
+                badge.className = "w-10 h-10 rounded-2xl bg-gradient-to-tr from-violet-600 to-indigo-400 flex items-center justify-center font-black text-white text-lg tracking-wider shadow-lg shadow-violet-500/35 border border-white/25 transition-all duration-500";
+                sub.textContent = "Developer & Debugging Mode";
                 statusLabel.textContent = "Coding & Debug Mode";
                 inputEl.placeholder = "Ask to debug an error, open VS Code, or fetch GitHub repos...";
             } else if (mode === "break") {
                 document.body.classList.add("mode-break");
                 pill.textContent = "BREAK MODE";
-                pill.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold tracking-wider";
-                badge.className = "w-9 h-9 rounded-xl bg-gradient-to-tr from-amber-500 to-orange-500 flex items-center justify-center font-black text-white text-lg tracking-wider ultron-glow";
-                sub.textContent = "Rest & Recovery • Distraction alerts paused";
+                pill.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/25 text-amber-200 border border-amber-400/40 font-bold tracking-wider";
+                badge.className = "w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-400 flex items-center justify-center font-black text-white text-lg tracking-wider shadow-lg shadow-amber-500/35 border border-white/25 transition-all duration-500";
+                sub.textContent = "Rest & Recharge • Alerts Paused";
                 statusLabel.textContent = "Break & Recharge Mode";
-                inputEl.placeholder = "Relax! Say 'play music' or 'start study mode' when ready...";
+                inputEl.placeholder = "Recharge! Say 'start study mode' or 'play music' anytime...";
             } else {
                 pill.textContent = "COMPANION MODE";
-                pill.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 font-semibold tracking-wider";
-                badge.className = "w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-cyan-400 flex items-center justify-center font-black text-white text-lg tracking-wider ultron-glow";
-                sub.textContent = "Unified Adaptive Companion • Sumit";
+                pill.className = "text-[11px] px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-200 border border-blue-400/35 font-semibold tracking-wider";
+                badge.className = "w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-500 to-cyan-400 flex items-center justify-center font-black text-white text-lg tracking-wider shadow-lg shadow-blue-500/35 border border-white/25 transition-all duration-500";
+                sub.textContent = "Think • Learn • Grow • Sumit";
                 statusLabel.textContent = "Unified Companion & Study Mentor";
-                inputEl.placeholder = "Ask Ultron to start study mode, solve a numerical, or control your PC...";
+                inputEl.placeholder = "Ask Ultron to start study mode, solve a math numerical, or control your PC...";
             }
 
-            // 2. Render Embedded Study Timer & Outside Timer
-            const timersPanel = document.getElementById('timers-panel');
-            const studyCard = document.getElementById('study-timer-card');
-            const outsideCard = document.getElementById('outside-timer-card');
-            const headerBadge = document.getElementById('header-timer-badge');
-
+            // Update Focus & Timer Card (Always sleek in right stack)
             const st = ms.study_timer || {};
             const ot = ms.outside_timer || {};
+            const clockEl = document.getElementById('study-timer-clock');
+            const lblEl = document.getElementById('study-timer-label');
+            const stStatus = document.getElementById('study-timer-status');
+            const priBtn = document.getElementById('focus-primary-btn');
+            const stopBtn = document.getElementById('focus-stop-btn');
+            const arcEl = document.getElementById('focus-ring-arc');
+            const headerBadge = document.getElementById('header-timer-badge');
+            const circum = 207.35;
 
             if (st.active) {
-                studyCard.classList.remove('hidden');
-                document.getElementById('study-timer-label').textContent = st.label || `Study: ${subj}`;
-                document.getElementById('study-timer-clock').textContent = formatMMSS(st.remaining_sec);
-                const statusEl = document.getElementById('study-timer-status');
-                statusEl.textContent = st.paused ? "PAUSED" : "FOCUS";
-                statusEl.className = st.paused
-                    ? "text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-semibold"
-                    : "text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold";
-                const pauseBtn = document.getElementById('study-pause-btn');
-                pauseBtn.innerHTML = st.paused ? '<i class="fa-solid fa-play"></i>' : '<i class="fa-solid fa-pause"></i>';
-                const pct = st.total_sec > 0 ? Math.max(0, Math.min(100, (st.remaining_sec / st.total_sec) * 100)) : 0;
-                document.getElementById('study-timer-bar').style.width = pct + "%";
+                clockEl.textContent = formatMMSS(st.remaining_sec);
+                lblEl.textContent = st.label || `Study: ${subj}`;
+                stStatus.textContent = st.paused ? "PAUSED" : "FOCUS";
+                stStatus.className = st.paused
+                    ? "text-[10px] px-2 py-0.5 rounded-full bg-amber-500/25 text-amber-200 font-semibold"
+                    : "text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 font-semibold";
+                priBtn.innerHTML = st.paused
+                    ? '<i class="fa-solid fa-play text-[10px]"></i> Resume'
+                    : '<i class="fa-solid fa-pause text-[10px]"></i> Pause';
+                stopBtn.classList.remove('hidden');
+
+                const ratio = st.total_sec > 0 ? (st.remaining_sec / st.total_sec) : 1;
+                arcEl.style.strokeDashoffset = circum * (1 - Math.max(0, Math.min(1, ratio)));
+                headerBadge.classList.remove('hidden');
+                headerBadge.textContent = formatMMSS(st.remaining_sec);
             } else {
-                studyCard.classList.add('hidden');
+                const prefMin = ms.preferred_study_min || 30;
+                clockEl.textContent = `${String(prefMin).padStart(2, '0')}:00`;
+                lblEl.textContent = "Adaptive Study Session";
+                stStatus.textContent = "READY";
+                stStatus.className = "text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-slate-300 font-semibold";
+                priBtn.innerHTML = '<i class="fa-solid fa-play text-[10px]"></i> Start';
+                stopBtn.classList.add('hidden');
+                arcEl.style.strokeDashoffset = 0;
+
+                if (ot.active) {
+                    headerBadge.classList.remove('hidden');
+                    headerBadge.textContent = formatMMSS(ot.remaining_sec);
+                } else {
+                    headerBadge.classList.add('hidden');
+                }
             }
 
+            // Outside Timer sub-strip
+            const outCard = document.getElementById('outside-timer-card');
             if (ot.active) {
-                outsideCard.classList.remove('hidden');
+                outCard.classList.remove('hidden');
                 document.getElementById('outside-timer-label').textContent = ot.label || "Outside Timer";
                 document.getElementById('outside-timer-clock').textContent = formatMMSS(ot.remaining_sec);
-                const pauseBtnO = document.getElementById('outside-pause-btn');
-                pauseBtnO.innerHTML = ot.paused ? '<i class="fa-solid fa-play"></i>' : '<i class="fa-solid fa-pause"></i>';
-                const pctO = ot.total_sec > 0 ? Math.max(0, Math.min(100, (ot.remaining_sec / ot.total_sec) * 100)) : 0;
-                document.getElementById('outside-timer-bar').style.width = pctO + "%";
+                document.getElementById('outside-pause-btn').innerHTML = ot.paused
+                    ? '<i class="fa-solid fa-play"></i>'
+                    : '<i class="fa-solid fa-pause"></i>';
             } else {
-                outsideCard.classList.add('hidden');
+                outCard.classList.add('hidden');
             }
+        }
 
-            if (st.active || ot.active) {
-                timersPanel.classList.remove('hidden');
-                headerBadge.classList.remove('hidden');
-                headerBadge.textContent = st.active ? formatMMSS(st.remaining_sec) : formatMMSS(ot.remaining_sec);
+        function handleFocusPrimaryBtn() {
+            const st = activeModeState.study_timer || {};
+            if (st.active) {
+                toggleTimerPause('study');
             } else {
-                timersPanel.classList.add('hidden');
-                headerBadge.classList.add('hidden');
+                quickSend('start study mode');
             }
         }
 
         function toggleTimerPause(target) {
             const t = target === 'study' ? activeModeState.study_timer : activeModeState.outside_timer;
-            const action = (t && t.paused) ? "resume" : "pause";
-            controlTimerApi(action, target);
+            controlTimerApi((t && t.paused) ? "resume" : "pause", target);
         }
 
         async function controlTimerApi(action, target) {
@@ -459,137 +708,104 @@
             if (data.state) applyModeAndTimers(data.state);
         }
 
+        function updateProgressAndInsights(summary, insights) {
+            if (!summary) return;
+            const pct = Math.round(summary.avg_focus_score || 100);
+            document.getElementById('progress-pct-text').textContent = `${pct}%`;
+            const arc = document.getElementById('progress-ring-arc');
+            if (arc) {
+                const c = 163.36;
+                arc.style.strokeDashoffset = c * (1 - Math.max(0, Math.min(100, pct)) / 100);
+            }
+            document.getElementById('prog-sessions').textContent = summary.total_sessions || 0;
+            document.getElementById('prog-minutes').textContent = summary.recent_minutes || 0;
+            document.getElementById('prog-cards').textContent = summary.due_flashcards || 0;
+
+            if (insights) {
+                const peaks = (insights.peak_learned_hours || []).join(', ');
+                const diff = (summary.difficult_topics || []).join(', ');
+                let msg = `Adaptive study sprint: ${insights.preferred_study_min}m.`;
+                if (peaks) msg += ` Peak focus hour: ${peaks}.`;
+                if (diff) msg += ` Focus more on ${diff} for retention!`;
+                else if (summary.due_flashcards > 0) msg += ` You have ${summary.due_flashcards} SM-2 flashcards ready—say "quiz me"!`;
+                document.getElementById('ai-insight-text').textContent = msg;
+            }
+        }
+
         function updateSensoryHUD(v, a) {
             if (!v || !a) return;
             const elPres = document.getElementById('val-presence');
-            const elLast = document.getElementById('val-last-seen');
-            if (v.present) {
-                elPres.textContent = 'At Desk';
-                elPres.className = 'font-semibold text-emerald-400';
-                elLast.textContent = 'Active';
-            } else {
-                elPres.textContent = 'Away';
-                elPres.className = 'font-semibold text-slate-400';
-                elLast.textContent = `${Math.round(v.last_seen_sec_ago)}s ago`;
+            if (elPres) {
+                elPres.textContent = v.present ? 'At Desk' : `Away (${Math.round(v.last_seen_sec_ago)}s)`;
+                elPres.className = v.present ? 'text-emerald-300' : 'text-slate-400';
             }
-
-            const elFatigue = document.getElementById('val-fatigue');
-            const elEyes = document.getElementById('val-eyes');
-            elFatigue.textContent = v.fatigue_level;
-            if (v.fatigue_level === 'sleeping') {
-                elFatigue.className = 'font-semibold text-rose-500 capitalize';
-                elEyes.textContent = 'Sleeping';
-            } else if (v.fatigue_level === 'drowsy') {
-                elFatigue.className = 'font-semibold text-amber-400 capitalize';
-                elEyes.textContent = 'Drowsy';
-            } else {
-                elFatigue.className = 'font-semibold text-emerald-400 capitalize';
-                elEyes.textContent = v.reading_book ? 'Book Detected' : 'Alert';
+            const elFat = document.getElementById('val-fatigue');
+            if (elFat) {
+                elFat.textContent = v.reading_book ? 'Book Detected' : v.fatigue_level;
             }
         }
 
         function renderVisualAction(action) {
             const feed = document.getElementById('action-feed-container');
             const badge = document.getElementById('task-badge');
-            badge.textContent = action.type.replace(/_/g, ' ');
-            badge.className = 'px-2 py-0.5 text-[10px] font-mono rounded bg-blue-500/20 text-blue-300 border border-blue-500/30 capitalize';
+            badge.textContent = action.type.replace(/_/g, ' ').toUpperCase();
 
             const card = document.createElement('div');
-            card.className = 'p-3 rounded-xl bg-slate-950/90 border border-slate-800 shadow-lg space-y-2';
+            card.className = 'p-3 rounded-2xl bg-slate-950/60 border border-white/15 shadow space-y-2';
 
             if (action.type === 'study_resources') {
                 const det = action.details || {};
                 let html = `<div class="font-bold text-emerald-300 flex items-center justify-between">
-                    <span><i class="fa-solid fa-book-open mr-1.5"></i>Study Pack: ${escapeHtml(det.topic || action.topic)}</span>
-                    <span class="text-[10px] bg-emerald-500/15 px-1.5 py-0.5 rounded">LIVE</span>
+                    <span><i class="fa-solid fa-book-open mr-1.5"></i>${escapeHtml(det.topic || action.topic)}</span>
+                    <span class="text-[10px] bg-emerald-500/20 px-1.5 py-0.5 rounded-full">STUDY PACK</span>
                 </div>`;
-
                 if (det.wikipedia && det.wikipedia.extract) {
-                    html += `<div class="p-2 rounded bg-slate-900/90 border border-slate-800 space-y-1">
+                    html += `<div class="p-2 rounded-xl bg-white/5 border border-white/10 space-y-1">
                         <a href="${det.wikipedia.url || '#'}" target="_blank" class="font-semibold text-cyan-300 hover:underline">${escapeHtml(det.wikipedia.title)} (Wikipedia)</a>
-                        <p class="text-slate-300 text-[11px] leading-relaxed">${escapeHtml(det.wikipedia.extract.slice(0, 220))}...</p>
+                        <p class="text-slate-300 text-[11px] leading-relaxed">${escapeHtml(det.wikipedia.extract.slice(0, 180))}...</p>
                     </div>`;
                 }
                 if (det.github_repos && det.github_repos.length > 0) {
-                    html += `<div class="space-y-1.5"><div class="text-[10px] font-bold uppercase text-slate-400">GitHub Open-Source Guides</div>`;
                     det.github_repos.forEach(repo => {
-                        html += `<a href="${repo.url}" target="_blank" class="block p-2 rounded bg-slate-900 border border-slate-800 hover:border-emerald-500/40 transition">
+                        html += `<a href="${repo.url}" target="_blank" class="block p-2 rounded-xl bg-white/5 border border-white/10 hover:border-emerald-400/50 transition">
                             <div class="flex items-center justify-between">
-                                <span class="font-semibold text-blue-400 truncate"><i class="fa-brands fa-github mr-1"></i>${escapeHtml(repo.name)}</span>
+                                <span class="font-semibold text-blue-300 truncate"><i class="fa-brands fa-github mr-1"></i>${escapeHtml(repo.name)}</span>
                                 <span class="text-[10px] text-amber-300 ml-2 shrink-0"><i class="fa-solid fa-star text-[9px]"></i> ${repo.stars}</span>
                             </div>
                             <p class="text-slate-400 text-[10px] mt-0.5 line-clamp-2">${escapeHtml(repo.description)}</p>
                         </a>`;
                     });
-                    html += `</div>`;
-                }
-                if (det.arxiv_papers && det.arxiv_papers.length > 0) {
-                    html += `<div class="space-y-1"><div class="text-[10px] font-bold uppercase text-slate-400">arXiv Research Papers</div>`;
-                    det.arxiv_papers.forEach(p => {
-                        html += `<a href="${p.url}" target="_blank" class="block p-2 rounded bg-slate-900 border border-slate-800 hover:border-cyan-500/40">
-                            <div class="font-semibold text-cyan-300 text-[11px]">${escapeHtml(p.title)}</div>
-                        </a>`;
-                    });
-                    html += `</div>`;
                 }
                 card.innerHTML = html;
             } else if (action.type === 'study_analytics') {
+                updateProgressAndInsights(action.summary, action.insights);
                 const s = action.summary || {};
-                const i = action.insights || {};
-                card.innerHTML = `
-                    <div class="font-bold text-emerald-300"><i class="fa-solid fa-chart-line mr-1.5"></i>Study Analytics & Learned Habits</div>
-                    <div class="grid grid-cols-3 gap-2 text-center">
-                        <div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[10px] text-slate-400">Minutes</div><div class="font-bold text-white">${s.recent_minutes}</div></div>
-                        <div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[10px] text-slate-400">Focus</div><div class="font-bold text-emerald-400">${s.avg_focus_score}%</div></div>
-                        <div class="p-2 rounded bg-slate-900 border border-slate-800"><div class="text-[10px] text-slate-400">Due Cards</div><div class="font-bold text-amber-300">${s.due_flashcards}</div></div>
-                    </div>
-                    <div class="text-[11px] text-slate-400">Adaptive Session Target: <strong class="text-slate-200">${i.preferred_study_min} mins</strong></div>
-                `;
+                card.innerHTML = `<div class="font-semibold text-cyan-300"><i class="fa-solid fa-chart-pie mr-1.5"></i>Study Stats Updated: ${s.recent_minutes} mins logged, ${s.avg_focus_score}% focus.</div>`;
             } else if (action.type === 'app_control' || action.type === 'in_app_action') {
                 const det = action.details || {};
                 const ok = det.success !== false;
-                card.innerHTML = `
-                    <div class="flex items-center justify-between">
-                        <span class="font-bold text-slate-200"><i class="fa-solid fa-terminal text-cyan-400 mr-1.5"></i>${escapeHtml(action.action || 'Action')}</span>
-                        <span class="text-[10px] px-2 py-0.5 rounded ${ok ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'} font-mono">${ok ? 'DONE' : 'INFO'}</span>
-                    </div>
-                    <div class="text-slate-300">${escapeHtml(det.message || det.error || 'Executed')}</div>
-                `;
+                card.innerHTML = `<div class="flex items-center justify-between">
+                    <span class="font-semibold text-slate-200"><i class="fa-solid fa-terminal text-cyan-300 mr-1.5"></i>${escapeHtml(action.action || 'Action')}</span>
+                    <span class="text-[10px] px-2 py-0.5 rounded-full ${ok ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}">${ok ? 'DONE' : 'INFO'}</span>
+                </div><div class="text-slate-300">${escapeHtml(det.message || det.error || 'Executed')}</div>`;
             } else if (action.type === 'web_search') {
                 const results = (action.details && action.details.results) || [];
-                let linksHtml = results.map(r => `
-                    <div class="p-2 rounded bg-slate-900 border border-slate-800">
-                        <a href="${r.url}" target="_blank" class="font-semibold text-blue-400 hover:underline block truncate">${escapeHtml(r.title)}</a>
-                        <p class="text-slate-400 text-[10px] line-clamp-2 mt-0.5">${escapeHtml(r.snippet)}</p>
-                    </div>
-                `).join('');
-                card.innerHTML = `<div class="font-bold text-cyan-300"><i class="fa-solid fa-globe mr-1.5"></i>Search: "${escapeHtml(action.query)}"</div><div class="space-y-1.5">${linksHtml}</div>`;
+                let links = results.map(r => `<a href="${r.url}" target="_blank" class="block p-2 rounded-xl bg-white/5 border border-white/10 hover:border-blue-400/40"><div class="font-semibold text-blue-300 truncate">${escapeHtml(r.title)}</div></a>`).join('');
+                card.innerHTML = `<div class="font-semibold text-cyan-300"><i class="fa-solid fa-globe mr-1.5"></i>${escapeHtml(action.query)}</div>${links}`;
             } else if (action.type === 'system_health') {
                 const det = action.details;
-                card.innerHTML = `
-                    <div class="font-bold text-cyan-300"><i class="fa-solid fa-microchip mr-1.5"></i>Hardware Telemetry</div>
-                    <div class="grid grid-cols-4 gap-1.5 text-center">
-                        <div class="p-1.5 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">CPU</div><div class="font-bold">${det.cpu_percent}%</div></div>
-                        <div class="p-1.5 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">RAM</div><div class="font-bold">${det.ram_percent}%</div></div>
-                        <div class="p-1.5 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">Battery</div><div class="font-bold text-emerald-400">${det.battery.percent}%</div></div>
-                        <div class="p-1.5 rounded bg-slate-900 border border-slate-800"><div class="text-[9px] text-slate-400">Disk Free</div><div class="font-bold text-cyan-400">${det.disk_free_gb}G</div></div>
-                    </div>
-                `;
+                card.innerHTML = `<div class="grid grid-cols-4 gap-1.5 text-center">
+                    <div class="p-1.5 rounded-xl bg-white/5"><div class="text-[9px] text-slate-400">CPU</div><div class="font-bold">${det.cpu_percent}%</div></div>
+                    <div class="p-1.5 rounded-xl bg-white/5"><div class="text-[9px] text-slate-400">RAM</div><div class="font-bold">${det.ram_percent}%</div></div>
+                    <div class="p-1.5 rounded-xl bg-white/5"><div class="text-[9px] text-slate-400">Batt</div><div class="font-bold text-emerald-300">${det.battery.percent}%</div></div>
+                    <div class="p-1.5 rounded-xl bg-white/5"><div class="text-[9px] text-slate-400">Disk</div><div class="font-bold text-cyan-300">${det.disk_free_gb}G</div></div>
+                </div>`;
             } else {
-                // Mode change, scheduler, quiz, etc.
-                card.innerHTML = `
-                    <div class="flex items-center justify-between">
-                        <span class="font-semibold text-slate-200 capitalize"><i class="fa-solid fa-bolt text-amber-400 mr-1.5"></i>${escapeHtml(action.type.replace(/_/g, ' '))}</span>
-                        <span class="text-[10px] text-slate-400 font-mono">OK</span>
-                    </div>
-                `;
+                card.innerHTML = `<div class="flex items-center justify-between"><span class="font-semibold text-slate-200 capitalize"><i class="fa-solid fa-bolt text-amber-300 mr-1.5"></i>${escapeHtml(action.type.replace(/_/g, ' '))}</span><span class="text-[10px] text-emerald-300">OK</span></div>`;
             }
 
             feed.prepend(card);
-            // Keep feed uncluttered (max 8 cards)
-            while (feed.children.length > 8) {
-                feed.removeChild(feed.lastChild);
-            }
+            while (feed.children.length > 5) feed.removeChild(feed.lastChild);
         }
 
         async function sendMessage(e) {
@@ -611,12 +827,9 @@
                 const data = await resp.json();
                 lastUltronReply = data.reply || "";
                 appendMessage('ultron', data.reply);
-                if (data.mode_state) {
-                    applyModeAndTimers(data.mode_state);
-                }
-                if (data.action) {
-                    renderVisualAction(data.action);
-                }
+                updateOrbBubble(data.reply);
+                if (data.mode_state) applyModeAndTimers(data.mode_state);
+                if (data.action) renderVisualAction(data.action);
             } catch (err) {
                 appendMessage('ultron', "Connection hiccup, Sumit. Still right here.");
                 updateSphereState(isLiveVoiceActive ? "listening" : "idle");
@@ -624,40 +837,24 @@
         }
 
         function formatMessageWithMath(rawText) {
-            // Preserve LaTeX math spans while escaping HTML and formatting markdown
             const mathTokens = [];
-            let text = rawText;
-
-            // Protect $$...$$ display math and $...$ inline math
-            text = text.replace(/\$\$([\s\S]+?)\$\$|\$([^\n$]+?)\$/g, (m) => {
-                const idx = mathTokens.length;
+            let text = rawText.replace(/\$\$([\s\S]+?)\$\$|\$([^\n$]+?)\$/g, (m) => {
                 mathTokens.push(m);
-                return `@@MATH_TOKEN_${idx}@@`;
+                return `@@MATH_${mathTokens.length - 1}@@`;
             });
-
-            // Protect fenced code blocks
             const codeTokens = [];
             text = text.replace(/```(?:\w+)?\n?([\s\S]*?)```/g, (_, code) => {
-                const idx = codeTokens.length;
-                codeTokens.push(`<pre class="bg-slate-950 border border-slate-700/70 rounded-lg p-2.5 my-2 overflow-x-auto text-xs font-mono text-cyan-200">${escapeHtml(code.trim())}</pre>`);
-                return `@@CODE_TOKEN_${idx}@@`;
+                codeTokens.push(`<pre class="bg-slate-950/85 border border-white/15 rounded-xl p-2.5 my-2 overflow-x-auto text-xs font-mono text-cyan-200">${escapeHtml(code.trim())}</pre>`);
+                return `@@CODE_${codeTokens.length - 1}@@`;
             });
 
             text = escapeHtml(text);
-
-            // Markdown bold, inline code, and line breaks
             text = text.replace(/\*\*(.+?)\*\*/g, '<strong class="text-white font-semibold">$1</strong>');
-            text = text.replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded bg-slate-900 text-cyan-300 font-mono text-xs">$1</code>');
+            text = text.replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded bg-white/10 text-cyan-300 font-mono text-xs">$1</code>');
             text = text.replace(/\n/g, '<br>');
 
-            // Restore math & code tokens
-            mathTokens.forEach((tok, idx) => {
-                text = text.replace(`@@MATH_TOKEN_${idx}@@`, escapeHtml(tok));
-            });
-            codeTokens.forEach((tok, idx) => {
-                text = text.replace(`@@CODE_TOKEN_${idx}@@`, tok);
-            });
-
+            mathTokens.forEach((tok, idx) => { text = text.replace(`@@MATH_${idx}@@`, escapeHtml(tok)); });
+            codeTokens.forEach((tok, idx) => { text = text.replace(`@@CODE_${idx}@@`, tok); });
             return text;
         }
 
@@ -668,43 +865,32 @@
 
             if (role === 'user') {
                 row.innerHTML = `
-                    <div class="bg-blue-600 text-white rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[85%] shadow-sm">
+                    <div class="bg-gradient-to-r from-blue-600/85 to-indigo-600/85 border border-white/20 text-white rounded-2xl rounded-tr-sm px-4 py-2.5 max-w-[85%] shadow-md">
                         ${escapeHtml(text)}
                     </div>
-                    <div class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 text-xs font-bold shrink-0 mt-0.5">
-                        S
-                    </div>
+                    <div class="w-8 h-8 rounded-xl bg-indigo-500/30 border border-white/20 flex items-center justify-center text-white text-xs font-bold shrink-0 mt-0.5">S</div>
                 `;
             } else {
-                const borderClass = isIntervention
-                    ? 'border-amber-500/50 bg-amber-950/25 text-amber-100'
-                    : 'border-slate-700/60 bg-slate-800/80 text-slate-200';
-                const formatted = formatMessageWithMath(text);
+                const cls = isIntervention
+                    ? 'border-amber-400/45 bg-amber-950/35 text-amber-100'
+                    : 'border-white/15 bg-slate-900/55 text-slate-100';
                 row.innerHTML = `
-                    <div class="w-8 h-8 rounded-lg bg-blue-600/30 border border-blue-500/40 flex items-center justify-center text-blue-400 text-xs font-bold shrink-0 mt-0.5">
-                        U
-                    </div>
-                    <div class="${borderClass} math-prose border rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[85%] shadow-sm leading-relaxed">
-                        ${formatted}
+                    <div class="w-8 h-8 rounded-xl bg-blue-500/25 border border-blue-400/35 flex items-center justify-center text-cyan-300 text-xs font-bold shrink-0 mt-0.5">U</div>
+                    <div class="${cls} math-prose border rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[85%] shadow-sm leading-relaxed">
+                        ${formatMessageWithMath(text)}
                     </div>
                 `;
             }
 
             container.appendChild(row);
-
-            // Render LaTeX fractions, step-by-step equations with KaTeX if loaded
             if (role !== 'user' && typeof renderMathInElement === 'function') {
                 try {
                     renderMathInElement(row, {
-                        delimiters: [
-                            {left: '$$', right: '$$', display: true},
-                            {left: '$', right: '$', display: false}
-                        ],
+                        delimiters: [{left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}],
                         throwOnError: false
                     });
                 } catch(e) {}
             }
-
             container.scrollTop = container.scrollHeight;
         }
 
@@ -719,48 +905,35 @@
             const feed = document.getElementById('live-feed');
             const btn = document.getElementById('toggle-camera-btn');
             isCameraOpen = !isCameraOpen;
-
             if (isCameraOpen) {
                 c.classList.remove('hidden');
                 feed.src = '/video_feed?t=' + Date.now();
-                btn.className = 'px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white transition flex items-center gap-1.5 shadow-md shadow-blue-600/30';
+                btn.className = 'glass-pill px-3 py-1.5 text-xs font-medium rounded-full border-cyan-400/60 bg-blue-500/30 transition flex items-center gap-1.5 text-white';
             } else {
                 c.classList.add('hidden');
                 feed.src = '';
-                btn.className = 'px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 transition flex items-center gap-1.5 text-slate-300';
+                btn.className = 'glass-pill px-3 py-1.5 text-xs font-medium rounded-full hover:border-cyan-400/50 transition flex items-center gap-1.5 text-slate-200';
             }
         }
 
         async function changeVoice(voiceName) {
-            await fetch('/api/settings/voice', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({voice: voiceName})
-            });
+            await fetch('/api/settings/voice', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({voice: voiceName}) });
         }
-
         async function changeAudioTarget(target) {
-            await fetch('/api/settings/audio_target', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({target: target})
-            });
+            await fetch('/api/settings/audio_target', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({target: target}) });
         }
 
         // ==========================================
-        // SILENT CONTINUOUS AUDIO & BARGE-IN
+        // AUDIO PLAYBACK & CONTINUOUS SILENT MIC
         // ==========================================
         function playBrowserAudio(base64) {
             isUltronSpeaking = true;
             updateSphereState("speaking");
-
             const audio = document.getElementById('ultron-audio');
             audio.src = 'data:audio/mp3;base64,' + base64;
             const indicator = document.getElementById('audio-indicator');
             indicator.classList.remove('hidden');
-
             audio.play().catch(e => console.log('Autoplay caught:', e));
-
             audio.onended = () => {
                 indicator.classList.add('hidden');
                 setTimeout(() => {
@@ -770,9 +943,11 @@
             };
         }
 
-        // ==========================================
-        // INTERACTIVE 3D REACTIVE VOICE SPHERE
-        // ==========================================
+        function toggleLiveSphereFromOrb() {
+            if (isLiveVoiceActive) exitLiveSphereMode();
+            else enterLiveSphereMode();
+        }
+
         async function enterLiveSphereMode() {
             if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
                 alert("Speech recognition isn't supported in this browser. Use Chrome or Edge!");
@@ -780,25 +955,21 @@
             }
             isLiveVoiceActive = true;
             document.getElementById('text-input-bar').classList.add('hidden');
-            document.getElementById('sphere-container').classList.remove('hidden');
-
-            try {
-                if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
-            } catch(e) {}
-
-            initSphereVisualizer();
+            document.getElementById('live-call-bar').classList.remove('hidden');
+            try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch(e) {}
             startLiveVoiceLoop();
             updateSphereState("listening");
+            updateOrbBubble("I'm listening, Sumit...");
         }
 
         function exitLiveSphereMode() {
             isLiveVoiceActive = false;
-            document.getElementById('sphere-container').classList.add('hidden');
+            document.getElementById('live-call-bar').classList.add('hidden');
             document.getElementById('text-input-bar').classList.remove('hidden');
-
             if (liveRecognition) { try { liveRecognition.stop(); } catch(e) {} liveRecognition = null; }
             if (wakeLock) { wakeLock.release(); wakeLock = null; }
-            if (sphereAnimationId) { cancelAnimationFrame(sphereAnimationId); sphereAnimationId = null; }
+            updateSphereState("idle");
+            updateOrbBubble("How can I help you today? 😊");
         }
 
         function updateSphereState(state) {
@@ -809,24 +980,24 @@
 
             if (state === "listening") {
                 dot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
-                txt.textContent = "LISTENING (SPEAK FREELY)...";
-                txt.className = "font-bold text-emerald-300 tracking-wide";
-                glow.className = "absolute w-28 h-28 rounded-full bg-emerald-500/25 blur-xl pointer-events-none transition-all duration-300";
+                txt.textContent = "LISTENING FREELY...";
+                txt.className = "font-bold text-emerald-300 tracking-wider uppercase";
+                glow.className = "absolute inset-2 rounded-full bg-emerald-400/30 blur-2xl pointer-events-none transition-all duration-300";
             } else if (state === "speaking") {
                 dot.className = "w-2 h-2 rounded-full bg-cyan-400 animate-bounce";
-                txt.textContent = "ULTRON IS SPEAKING...";
-                txt.className = "font-bold text-cyan-300 tracking-wide";
-                glow.className = "absolute w-32 h-32 rounded-full bg-cyan-500/35 blur-2xl pointer-events-none transition-all duration-300";
+                txt.textContent = "ULTRON SPEAKING...";
+                txt.className = "font-bold text-cyan-300 tracking-wider uppercase";
+                glow.className = "absolute inset-1 rounded-full bg-cyan-400/40 blur-2xl pointer-events-none transition-all duration-300";
             } else if (state === "thinking") {
                 dot.className = "w-2 h-2 rounded-full bg-amber-400 animate-ping";
-                txt.textContent = "ULTRON IS THINKING...";
-                txt.className = "font-bold text-amber-300 tracking-wide";
-                glow.className = "absolute w-24 h-24 rounded-full bg-amber-500/25 blur-xl pointer-events-none transition-all duration-300";
+                txt.textContent = "THINKING...";
+                txt.className = "font-bold text-amber-300 tracking-wider uppercase";
+                glow.className = "absolute inset-3 rounded-full bg-amber-400/30 blur-2xl pointer-events-none transition-all duration-300";
             } else {
-                dot.className = "w-2 h-2 rounded-full bg-blue-400";
-                txt.textContent = "STANDBY";
-                txt.className = "font-bold text-blue-300 tracking-wide";
-                glow.className = "absolute w-20 h-20 rounded-full bg-blue-500/20 blur-xl pointer-events-none transition-all duration-300";
+                dot.className = "w-1.5 h-1.5 rounded-full bg-cyan-400";
+                txt.textContent = "TAP ORB FOR LIVE VOICE";
+                txt.className = "font-semibold text-cyan-200/90 tracking-wider uppercase";
+                glow.className = "absolute inset-4 rounded-full bg-cyan-500/25 blur-2xl pointer-events-none transition-all duration-300";
             }
         }
 
@@ -840,10 +1011,9 @@
             liveRecognition.onresult = (e) => {
                 const lastIdx = e.results.length - 1;
                 const transcript = e.results[lastIdx][0].transcript.trim();
-
                 if (isUltronSpeaking) {
-                    const lowered = transcript.toLowerCase();
-                    if (lowered.includes("stop") || lowered.includes("quiet") || lowered.includes("shut up") || lowered.includes("wait") || lowered.includes("hold on")) {
+                    const low = transcript.toLowerCase();
+                    if (low.includes("stop") || low.includes("quiet") || low.includes("shut up") || low.includes("wait")) {
                         const audio = document.getElementById('ultron-audio');
                         if (audio) { audio.pause(); audio.currentTime = 0; }
                         isUltronSpeaking = false;
@@ -851,7 +1021,6 @@
                     }
                     return;
                 }
-
                 userVoiceEnergy = 0.85;
                 if (e.results[lastIdx].isFinal) {
                     if (lastUltronReply && lastUltronReply.toLowerCase().includes(transcript.toLowerCase())) return;
@@ -861,16 +1030,14 @@
                     }
                 }
             };
-
-            liveRecognition.onerror = () => {
-                if (isLiveVoiceActive) setTimeout(() => { try { liveRecognition.start(); } catch(err) {} }, 500);
-            };
-            liveRecognition.onend = () => {
-                if (isLiveVoiceActive) { try { liveRecognition.start(); } catch(e) {} }
-            };
+            liveRecognition.onerror = () => { if (isLiveVoiceActive) setTimeout(() => { try { liveRecognition.start(); } catch(e) {} }, 500); };
+            liveRecognition.onend = () => { if (isLiveVoiceActive) { try { liveRecognition.start(); } catch(e) {} } };
             try { liveRecognition.start(); } catch(e) {}
         }
 
+        // ==========================================
+        // GLOWING HOLOGRAPHIC ORBITAL SPHERE WITH EXPRESSIVE EYES
+        // ==========================================
         let spherePhase = 0;
         let userVoiceEnergy = 0;
 
@@ -880,73 +1047,130 @@
             const ctx = canvas.getContext('2d');
 
             function render() {
-                spherePhase += 0.04;
+                spherePhase += 0.038;
                 userVoiceEnergy *= 0.92;
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
-                const cx = canvas.width / 2;
-                const cy = canvas.height / 2;
 
-                let baseRadius = 38;
-                let colorTheme = { r: 59, g: 130, b: 246 };
-                if (activeModeState.mode === "study") colorTheme = { r: 16, g: 185, b: 129 };
-                else if (activeModeState.mode === "coding") colorTheme = { r: 139, g: 92, b: 246 };
-                else if (activeModeState.mode === "break") colorTheme = { r: 245, g: 158, b: 11 };
+                const cx = canvas.width / 2;
+                const cy = canvas.height / 2 - 4;
+                let baseRadius = 34;
+                let colorTheme = { r: 96, g: 165, b: 250 }; // Indigo/Blue cosmic orb
+
+                if (activeModeState.mode === "study") colorTheme = { r: 52, g: 211, b: 153 };
+                else if (activeModeState.mode === "coding") colorTheme = { r: 167, g: 139, b: 250 };
+                else if (activeModeState.mode === "break") colorTheme = { r: 251, g: 191, b: 36 };
 
                 if (sphereMode === "listening") {
-                    baseRadius = 40 + userVoiceEnergy * 14;
+                    baseRadius = 36 + userVoiceEnergy * 10;
+                    colorTheme = { r: 52, g: 211, b: 153 };
                 } else if (sphereMode === "speaking") {
-                    baseRadius = 42 + Math.sin(spherePhase * 4) * 6 + Math.cos(spherePhase * 2.5) * 4;
-                    colorTheme = { r: 6, g: 182, b: 212 };
+                    baseRadius = 37 + Math.sin(spherePhase * 4.5) * 4.5;
+                    colorTheme = { r: 34, g: 211, b: 238 };
                 } else if (sphereMode === "thinking") {
-                    baseRadius = 38 + Math.sin(spherePhase * 6) * 3;
-                    colorTheme = { r: 245, g: 158, b: 11 };
+                    baseRadius = 35 + Math.sin(spherePhase * 6) * 2.5;
+                    colorTheme = { r: 251, g: 191, b: 36 };
                 }
 
-                const gradAura = ctx.createRadialGradient(cx, cy, 10, cx, cy, baseRadius * 1.5);
-                gradAura.addColorStop(0, `rgba(${colorTheme.r}, ${colorTheme.g}, ${colorTheme.b}, 0.5)`);
-                gradAura.addColorStop(0.7, `rgba(${colorTheme.r}, ${colorTheme.g}, ${colorTheme.b}, 0.15)`);
-                gradAura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-                ctx.fillStyle = gradAura;
+                // 1. Holographic Base Projection Pedestal Rings (like mockup)
+                for (let p = 0; p < 2; p++) {
+                    ctx.strokeStyle = `rgba(${colorTheme.r}, ${colorTheme.g}, ${colorTheme.b}, ${0.38 - p * 0.14})`;
+                    ctx.lineWidth = 1.6;
+                    ctx.beginPath();
+                    ctx.ellipse(cx, cy + baseRadius + 16, 42 + p * 14, 9 + p * 3, 0, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+
+                // 2. Ambient Cosmic Aura
+                const aura = ctx.createRadialGradient(cx, cy, 8, cx, cy, baseRadius * 1.85);
+                aura.addColorStop(0, `rgba(${colorTheme.r}, ${colorTheme.g}, ${colorTheme.b}, 0.55)`);
+                aura.addColorStop(0.65, `rgba(${colorTheme.r}, ${colorTheme.g}, ${colorTheme.b}, 0.16)`);
+                aura.addColorStop(1, 'rgba(0,0,0,0)');
+                ctx.fillStyle = aura;
                 ctx.beginPath();
-                ctx.arc(cx, cy, baseRadius * 1.5, 0, Math.PI * 2);
+                ctx.arc(cx, cy, baseRadius * 1.85, 0, Math.PI * 2);
                 ctx.fill();
 
+                // 3. Tilted Luminous Orbital Rings
                 for (let i = 0; i < 3; i++) {
                     ctx.save();
                     ctx.translate(cx, cy);
-                    ctx.rotate(spherePhase * (i % 2 === 0 ? 1 : -1) + (i * Math.PI / 3));
-                    ctx.strokeStyle = `rgba(${colorTheme.r}, ${colorTheme.g}, ${colorTheme.b}, ${0.45 - i * 0.1})`;
-                    ctx.lineWidth = 1.5;
+                    ctx.rotate((i === 0 ? -0.42 : i === 1 ? 0.35 : 0.05) + Math.sin(spherePhase * 0.4 + i) * 0.12);
+                    ctx.strokeStyle = `rgba(165, 225, 255, ${0.58 - i * 0.14})`;
+                    ctx.lineWidth = i === 0 ? 2.0 : 1.4;
                     ctx.beginPath();
-                    ctx.ellipse(0, 0, baseRadius + (i * 7), (baseRadius + (i * 7)) * 0.45, 0, 0, Math.PI * 2);
+                    ctx.ellipse(0, 0, baseRadius + 16 + i * 6, (baseRadius + 14) * 0.36, 0, 0, Math.PI * 2);
                     ctx.stroke();
                     ctx.restore();
                 }
 
-                const gradCore = ctx.createRadialGradient(cx - 8, cy - 8, 4, cx, cy, baseRadius);
-                gradCore.addColorStop(0, '#ffffff');
-                gradCore.addColorStop(0.3, `rgb(${colorTheme.r}, ${colorTheme.g}, ${colorTheme.b})`);
-                gradCore.addColorStop(1, '#020617');
-                ctx.fillStyle = gradCore;
+                // 4. Translucent Glowing Core Sphere
+                const coreGrad = ctx.createRadialGradient(cx - 10, cy - 10, 4, cx, cy, baseRadius);
+                coreGrad.addColorStop(0, '#e0f2fe');
+                coreGrad.addColorStop(0.32, `rgba(${colorTheme.r}, ${colorTheme.g}, ${colorTheme.b}, 0.92)`);
+                coreGrad.addColorStop(0.85, 'rgba(30, 27, 75, 0.95)');
+                coreGrad.addColorStop(1, 'rgba(15, 23, 42, 0.98)');
+                ctx.fillStyle = coreGrad;
                 ctx.beginPath();
                 ctx.arc(cx, cy, baseRadius, 0, Math.PI * 2);
                 ctx.fill();
+                ctx.strokeStyle = 'rgba(186, 230, 253, 0.65)';
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
 
-                const numSpikes = 24;
-                for (let j = 0; j < numSpikes; j++) {
-                    const angle = (j / numSpikes) * Math.PI * 2 + spherePhase;
-                    let spikeLen = 3;
-                    if (sphereMode === "speaking") {
-                        spikeLen = Math.abs(Math.sin(angle * 3 + spherePhase * 5)) * 12 + 4;
-                    } else if (sphereMode === "listening" && userVoiceEnergy > 0.1) {
-                        spikeLen = Math.abs(Math.sin(angle * 4 + spherePhase * 6)) * (userVoiceEnergy * 15) + 3;
-                    }
-                    ctx.strokeStyle = `rgba(${colorTheme.r}, ${colorTheme.g}, ${colorTheme.b}, 0.8)`;
-                    ctx.lineWidth = 2;
+                // 5. Expressive Glowing Eyes inside Orb (Smiling arcs ^ ^ in idle, expressive in listening/speaking)
+                ctx.strokeStyle = '#ffffff';
+                ctx.fillStyle = '#ffffff';
+                ctx.shadowColor = '#67e8f9';
+                ctx.shadowBlur = 10;
+                ctx.lineWidth = 2.6;
+                ctx.lineCap = 'round';
+
+                const eyeOffsetX = 11;
+                const eyeY = cy - 1;
+                if (sphereMode === "thinking") {
+                    const pulse = Math.sin(spherePhase * 6) * 2;
                     ctx.beginPath();
-                    ctx.moveTo(cx + Math.cos(angle) * (baseRadius + 2), cy + Math.sin(angle) * (baseRadius + 2));
-                    ctx.lineTo(cx + Math.cos(angle) * (baseRadius + 2 + spikeLen), cy + Math.sin(angle) * (baseRadius + 2 + spikeLen));
+                    ctx.arc(cx - eyeOffsetX, eyeY + pulse, 3.2, 0, Math.PI * 2);
+                    ctx.arc(cx + eyeOffsetX, eyeY - pulse, 3.2, 0, Math.PI * 2);
+                    ctx.fill();
+                } else if (sphereMode === "speaking") {
+                    // Energetic curved glowing eyes + subtle voice wave
+                    for (const sx of [-1, 1]) {
+                        ctx.beginPath();
+                        ctx.arc(cx + sx * eyeOffsetX, eyeY + 1, 5.5, Math.PI * 1.15, Math.PI * 1.85);
+                        ctx.stroke();
+                    }
+                    // Tiny speaking glow bar below eyes
+                    const barW = 10 + Math.abs(Math.sin(spherePhase * 6)) * 10;
+                    ctx.beginPath();
+                    ctx.moveTo(cx - barW / 2, cy + 12);
+                    ctx.lineTo(cx + barW / 2, cy + 12);
                     ctx.stroke();
+                } else {
+                    // Happy cute smiling arc eyes ^_^
+                    for (const sx of [-1, 1]) {
+                        ctx.beginPath();
+                        ctx.arc(cx + sx * eyeOffsetX, eyeY + 2, 5.8, Math.PI * 1.15, Math.PI * 1.85);
+                        ctx.stroke();
+                    }
+                }
+                ctx.shadowBlur = 0;
+
+                // 6. Active Speech Frequency Ripples
+                if (sphereMode === "speaking" || (sphereMode === "listening" && userVoiceEnergy > 0.15)) {
+                    const spikes = 20;
+                    for (let j = 0; j < spikes; j++) {
+                        const ang = (j / spikes) * Math.PI * 2 + spherePhase;
+                        const len = sphereMode === "speaking"
+                            ? Math.abs(Math.sin(ang * 3 + spherePhase * 5)) * 8 + 2
+                            : Math.abs(Math.sin(ang * 4 + spherePhase * 6)) * (userVoiceEnergy * 10) + 2;
+                        ctx.strokeStyle = `rgba(${colorTheme.r}, ${colorTheme.g}, ${colorTheme.b}, 0.72)`;
+                        ctx.lineWidth = 1.8;
+                        ctx.beginPath();
+                        ctx.moveTo(cx + Math.cos(ang) * (baseRadius + 2), cy + Math.sin(ang) * (baseRadius + 2));
+                        ctx.lineTo(cx + Math.cos(ang) * (baseRadius + 2 + len), cy + Math.sin(ang) * (baseRadius + 2 + len));
+                        ctx.stroke();
+                    }
                 }
 
                 sphereAnimationId = requestAnimationFrame(render);
@@ -960,7 +1184,6 @@
                 return;
             }
             if (isLiveVoiceActive) return;
-
             if (!singleRecognition) {
                 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
                 singleRecognition = new SpeechRec();
@@ -968,17 +1191,9 @@
                 singleRecognition.interimResults = false;
                 singleRecognition.lang = 'en-US';
                 const micBtn = document.getElementById('mic-btn');
-
-                singleRecognition.onstart = () => {
-                    micBtn.className = 'w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center animate-pulse';
-                };
-                singleRecognition.onresult = (e) => {
-                    document.getElementById('user-input').value = e.results[0][0].transcript;
-                    sendMessage(null);
-                };
-                singleRecognition.onend = () => {
-                    micBtn.className = 'w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 flex items-center justify-center text-slate-300';
-                };
+                singleRecognition.onstart = () => { micBtn.className = 'w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center animate-pulse'; };
+                singleRecognition.onresult = (e) => { document.getElementById('user-input').value = e.results[0][0].transcript; sendMessage(null); };
+                singleRecognition.onend = () => { micBtn.className = 'w-10 h-10 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 border border-white/15 flex items-center justify-center text-slate-200'; };
             }
             try { singleRecognition.start(); } catch(e) {}
         }
@@ -994,11 +1209,17 @@
                 link.href = `https://${window.location.hostname}:8443/`;
                 banner.classList.remove('hidden');
             }
+            initStarfield();
+            initSphereVisualizer();
+            updateLiveClockAndGreeting();
+            setInterval(updateLiveClockAndGreeting, 15000);
             connectWebSocket();
+
             try {
                 const res = await fetch('/api/status');
                 const st = await res.json();
                 if (st.mode_state) applyModeAndTimers(st.mode_state);
+                if (st.study_summary) updateProgressAndInsights(st.study_summary, st.learned_insights);
             } catch(e) {}
         };
     </script>
