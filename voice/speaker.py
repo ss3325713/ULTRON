@@ -113,9 +113,9 @@ class Speaker:
         return self._piper_voice
 
     def _synthesize_edge_memory(self, text: str) -> Optional[bytes]:
-        """Streams Edge-TTS directly into RAM (zero disk latency) with slightly brisk cadence."""
+        """Streams Edge-TTS directly into RAM (zero disk latency) with smooth natural cadence."""
         async def _stream():
-            tts = edge_tts.Communicate(text, self.voice, rate="+8%")
+            tts = edge_tts.Communicate(text, self.voice, rate="+10%")
             buf = bytearray()
             async for msg in tts.stream():
                 if msg["type"] == "audio":
@@ -155,7 +155,7 @@ class Speaker:
     def speak(self, text: str, block: bool = False):
         if self.output_target == "mute":
             return
-        clean_text = extract_spoken_lead(sanitize_for_speech(text), max_chars=170)
+        clean_text = extract_spoken_lead(sanitize_for_speech(text), max_chars=200)
         if not clean_text:
             return
 
@@ -178,30 +178,28 @@ class Speaker:
         with self.lock:
             self.is_speaking = True
             try:
-                sentences = split_sentences(clean_text)
-                for chunk in sentences:
-                    if self._cancel_seq != my_seq:
-                        break
-                    audio_bytes, mime = self._synthesize_chunk(chunk)
-                    if not audio_bytes or self._cancel_seq != my_seq:
-                        continue
+                if self._cancel_seq != my_seq:
+                    return
+                # Single continuous synthesis pass so punctuation pauses stay completely natural (no inter-sentence lag)
+                audio_bytes, mime = self._synthesize_chunk(clean_text)
+                if not audio_bytes or self._cancel_seq != my_seq:
+                    return
 
-                    if self.output_target in ("browser", "both") and self.on_speak_callback:
-                        try:
-                            self.on_speak_callback(chunk, audio_bytes, mime)
-                        except Exception:
-                            pass
+                if self.output_target in ("browser", "both") and self.on_speak_callback:
+                    try:
+                        self.on_speak_callback(clean_text, audio_bytes, mime)
+                    except Exception:
+                        pass
 
-                    if self.output_target in ("laptop", "both"):
-                        # Pipe audio bytes straight to ffplay stdin (no temp disk file)
-                        try:
-                            subprocess.run(
-                                ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-i", "pipe:0"],
-                                input=audio_bytes,
-                                check=False
-                            )
-                        except Exception:
-                            pass
+                if self.output_target in ("laptop", "both"):
+                    try:
+                        subprocess.run(
+                            ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-i", "pipe:0"],
+                            input=audio_bytes,
+                            check=False
+                        )
+                    except Exception:
+                        pass
             except Exception as e:
                 print(f"[Speaker] Playback error: {e}")
             finally:

@@ -1067,7 +1067,6 @@
         let dirtyEchoUtterance = false;
         let recentUltronUtterances = [];
         let sttLang = localStorage.getItem('ultron_stt_lang') || 'en-IN';
-        let aecMicStream = null;
 
         function recordUltronUtterance(text) {
             if (!text) return;
@@ -1075,7 +1074,7 @@
             const norm = normalizeWords(text).join(' ');
             if (norm) {
                 recentUltronUtterances.push({ text: norm, words: normalizeWords(text), at: Date.now() });
-                if (recentUltronUtterances.length > 4) recentUltronUtterances.shift();
+                if (recentUltronUtterances.length > 3) recentUltronUtterances.shift();
             }
         }
 
@@ -1088,29 +1087,28 @@
             if (words.length === 0) return true;
             const cleanJoin = words.join(' ');
             const now = Date.now();
+            const sinceEnd = ultronSpeechEndedAt > 0 ? (now - ultronSpeechEndedAt) : 99999;
 
-            // Check within 7s of recent Ultron output
+            // Only suspect echo while Ultron is speaking, immediately after (< 2.8s), or on a dirty interim started during playback
+            if (!isUltronSpeaking && !dirtyEchoUtterance && sinceEnd > 2800) {
+                return false;
+            }
+
             for (const entry of recentUltronUtterances) {
-                if ((now - entry.at) > 9000 && !dirtyEchoUtterance) continue;
-                if (entry.text.includes(cleanJoin) && words.length >= 1) return true;
+                if ((now - entry.at) > 15000) continue;
 
-                // Word overlap ratio against what Ultron just spoke
+                // Full phrase echo inside Ultron's spoken line (only during tight echo window)
+                if (entry.text.includes(cleanJoin) && (isUltronSpeaking || sinceEnd < 2400)) {
+                    return true;
+                }
+
+                // Word overlap ratio check for trailing sentence fragments
                 const uSet = new Set(entry.words);
                 let hits = 0;
                 for (const w of words) { if (uSet.has(w)) hits++; }
                 const overlap = hits / words.length;
-                if (overlap >= 0.45 && (isUltronSpeaking || (now - ultronSpeechEndedAt) < 6500)) {
+                if (words.length >= 2 && overlap >= 0.55) {
                     return true;
-                }
-
-                // 2-word phrase tail echo check
-                if (words.length >= 2) {
-                    for (let i = 0; i < words.length - 1; i++) {
-                        const bigram = words[i] + ' ' + words[i + 1];
-                        if (entry.text.includes(bigram) && (now - ultronSpeechEndedAt) < 6500) {
-                            return true;
-                        }
-                    }
                 }
             }
             return false;
@@ -1218,20 +1216,13 @@
             isLiveVoiceActive = true;
             document.getElementById('text-input-bar').classList.add('hidden');
             document.getElementById('live-call-bar').classList.remove('hidden');
-            try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch(e) {}
 
-            // Request hardware Acoustic Echo Cancellation + Noise Suppression stream
-            try {
-                if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && !aecMicStream) {
-                    aecMicStream = await navigator.mediaDevices.getUserMedia({
-                        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-                    });
-                }
-            } catch(e) {}
-
+            // Start speech recognition immediately inside click gesture (no competing getUserMedia mic lock)
             startLiveVoiceLoop();
             updateSphereState("listening");
             updateOrbBubble("I'm listening, Sumit...");
+
+            try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch(e) {}
         }
 
         function exitLiveSphereMode() {
@@ -1239,10 +1230,6 @@
             document.getElementById('live-call-bar').classList.add('hidden');
             document.getElementById('text-input-bar').classList.remove('hidden');
             if (liveRecognition) { try { liveRecognition.stop(); } catch(e) {} liveRecognition = null; }
-            if (aecMicStream) {
-                aecMicStream.getTracks().forEach(t => t.stop());
-                aecMicStream = null;
-            }
             if (wakeLock) { wakeLock.release(); wakeLock = null; }
             updateSphereState("idle");
             updateOrbBubble("How can I help you today? 😊");
@@ -1312,8 +1299,8 @@
                 const transcript = picked.text;
                 const sinceEnd = Date.now() - ultronSpeechEndedAt;
 
-                // During speaking or within 1000ms tail acoustic settle window: allow ONLY explicit barge-in
-                if (isUltronSpeaking || sinceEnd < 1000) {
+                // During speaking or within 850ms tail settle window: allow ONLY explicit barge-in
+                if (isUltronSpeaking || sinceEnd < 850) {
                     dirtyEchoUtterance = true;
                     const low = transcript.toLowerCase();
                     if ((low.includes("ultron stop") || low === "stop" || low.includes("stop speaking") || low.includes("quiet") || low.includes("shut up")) && picked.confidence >= 0.55) {
@@ -1325,9 +1312,12 @@
                 }
 
                 userVoiceEnergy = 0.85;
+                if (!resultObj.isFinal && transcript.length > 0) {
+                    updateOrbBubble('Heard: ' + transcript);
+                }
 
                 if (resultObj.isFinal) {
-                    // Reject ambient noise / low-confidence fragments
+                    // Reject ambient noise / low-confidence tiny fragments
                     if (picked.confidence > 0 && picked.confidence < 0.35 && normalizeWords(transcript).length <= 2) {
                         dirtyEchoUtterance = false;
                         return;
@@ -1347,9 +1337,26 @@
                     }
                 }
             };
-            liveRecognition.onerror = () => { if (isLiveVoiceActive) setTimeout(() => { try { liveRecognition.start(); } catch(e) {} }, 500); };
-            liveRecognition.onend = () => { if (isLiveVoiceActive) { try { liveRecognition.start(); } catch(e) {} } };
-            try { liveRecognition.start(); } catch(e) {}
+            liveRecognition.onerror = (e) => {
+                console.warn('[LiveVoice error]:', e.error);
+                if (e.error === 'language-not-supported' && sttLang !== 'en-US') {
+                    sttLang = 'en-US';
+                    liveRecognition.lang = 'en-US';
+                } else if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+                    updateOrbBubble('Mic blocked! Use HTTPS (8443) or allow mic.');
+                    exitLiveSphereMode();
+                    return;
+                }
+                if (isLiveVoiceActive) {
+                    setTimeout(() => { try { liveRecognition.start(); } catch(err) {} }, 450);
+                }
+            };
+            liveRecognition.onend = () => {
+                if (isLiveVoiceActive) {
+                    setTimeout(() => { try { if (liveRecognition) liveRecognition.start(); } catch(e) {} }, 150);
+                }
+            };
+            try { liveRecognition.start(); } catch(e) { console.warn('[LiveVoice start error]:', e); }
         }
 
         // ==========================================
