@@ -9,6 +9,7 @@ import time
 import httpx
 from typing import Dict, Any, List, Optional
 from google import genai
+from google.genai import types
 from config import GEMINI_API_KEY, GEMINI_MODEL, OLLAMA_BASE_URL, OLLAMA_MODEL, USER_NAME
 from memory.db import MemoryDB
 from memory.learner import ActivityLearner
@@ -45,6 +46,7 @@ class UltronBrain:
         self.mode_manager = mode_manager or ModeManager(self.db, self.learner)
         self.resources = StudyResourceFetcher()
         self.study_engine = StudyEngine(self.db, self.resources)
+        self.vision_detector = None
         self.api_key = GEMINI_API_KEY
         self.model = GEMINI_MODEL
         self.client = None
@@ -59,6 +61,9 @@ class UltronBrain:
                 self.client = genai.Client(api_key=self.api_key)
             except Exception as e:
                 print(f"[Brain] Could not init genai Client: {e}")
+
+    def set_vision_detector(self, detector):
+        self.vision_detector = detector
 
     def generate_chat_response(
         self,
@@ -716,6 +721,18 @@ class UltronBrain:
                 self._record_interaction(user_message, response_text)
                 return {"reply": response_text, "action": action_data, "emotion": "proud"}
 
+        # 5B. ACTION: Live Camera Snapshot Analysis (only if Live Camera is active)
+        if re.search(r"\b(?:analyze\s+(?:the\s+)?camera|look\s+at\s+(?:the\s+)?camera|what(?:'s|\s+is)\s+on\s+(?:the\s+)?camera|scan\s+from\s+camera|solve\s+(?:what's\s+)?on\s+camera)\b", lowered):
+            if not self.vision_detector or not self.vision_detector.get_state().get("camera_active"):
+                reply = f"Live camera is currently turned off for your privacy, {USER_NAME}. Click Live Camera to turn it on, or upload an image directly using the upload button!"
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": {"type": "camera_off"}, "emotion": "informative"}
+            raw_jpg = self.vision_detector.get_raw_jpeg() or self.vision_detector.get_jpeg()
+            if not raw_jpg:
+                reply = f"Camera is warming up—give it a second or try clicking Analyze Frame, {USER_NAME}."
+                return {"reply": reply, "action": None, "emotion": "calm"}
+            return self.analyze_image(raw_jpg, mime_type="image/jpeg", user_prompt=user_message)
+
         # 6. Conversational Mentorship & Study Dialogue
         recent_chats = self.db.get_recent_chat(limit=6)
         learner_ctx = self.learner.get_learner_context_for_prompt()
@@ -935,3 +952,65 @@ ULTRON:"""
             requirement=user_message,
             language="python"
         )
+
+    def analyze_image(
+        self,
+        image_bytes: bytes,
+        mime_type: str = "image/jpeg",
+        user_prompt: str = "",
+    ) -> Dict[str, Any]:
+        """Multimodal image analysis for study problems, diagrams, code screenshots, or live camera frames."""
+        mode_state = self.mode_manager.get_state()
+        clean_prompt = (user_prompt or "").strip()
+
+        analysis_instruction = (
+            f"{SYSTEM_PERSONA}\n\n"
+            f"Active Mode: {mode_state['mode'].upper()} (Subject: '{mode_state['subject']}').\n"
+            f"The user provided an image for analysis. User request: '{clean_prompt or 'Analyze this image thoroughly for study or understanding.'}'.\n"
+            "Instructions:\n"
+            "- Carefully examine all text, diagrams, formulas, graphs, code, or objects visible in the image.\n"
+            "- If the image shows a math, physics, or science numerical/question, solve it STEP-BY-STEP (Step 1, Step 2, ...) "
+            "using clear LaTeX ($...$ inline and $$...$$ display blocks with \\frac{a}{b} fractions) and highlight the final answer.\n"
+            "- If the image contains study notes, textbook pages, or slides, summarize the core concepts clearly.\n"
+            "- If the image contains a software error or code, diagnose the issue and show the fix.\n"
+            "- Be truthful: never guess details you cannot clearly see.\n"
+        )
+
+        reply = None
+        engine_used = "gemini-vision"
+
+        if self.client:
+            try:
+                img_part = types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
+                resp = self.client.models.generate_content(
+                    model=self.model,
+                    contents=[img_part, analysis_instruction],
+                )
+                if resp and resp.text:
+                    reply = resp.text.strip()
+            except Exception as e:
+                print(f"[Brain] Gemini Vision error: {e}")
+
+        # Local OpenCV + YOLOv8n fallback if Gemini Vision fails or is offline
+        local_info = {}
+        if not reply:
+            engine_used = "local-opencv-yolo"
+            if self.vision_detector:
+                local_info = self.vision_detector.analyze_image_local(image_bytes)
+            if local_info.get("success"):
+                objs = ", ".join(local_info.get("objects", [])) or "no specific YOLO classes"
+                reply = (
+                    f"Cloud vision is currently unreachable, so I ran a local OpenCV check: "
+                    f"{local_info['width']}x{local_info['height']} image analyzed (detected: {objs})."
+                )
+            else:
+                reply = f"I couldn't reach cloud vision to read the details in that image, {USER_NAME}. Check network access and try again."
+
+        action_data = {
+            "type": "image_analysis",
+            "engine": engine_used,
+            "prompt": clean_prompt or "Image Analysis",
+            "local_details": local_info,
+        }
+        self._record_interaction(clean_prompt or "[Uploaded Image]", reply)
+        return {"reply": reply, "action": action_data, "emotion": "analytical"}

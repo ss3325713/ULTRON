@@ -51,7 +51,9 @@ class VisionDetector:
         self.thread: Optional[threading.Thread] = None
 
         self.latest_frame_jpeg: Optional[bytes] = None
+        self.latest_raw_jpeg: Optional[bytes] = None
         self.latest_state: Dict[str, Any] = {
+            "camera_active": False,
             "present": False,
             "looking_at_screen": False,
             "eyes_open": True,
@@ -73,15 +75,30 @@ class VisionDetector:
             return
         cv2.setNumThreads(1)
         self.running = True
+        with self.lock:
+            self.latest_state["camera_active"] = True
         self.thread = threading.Thread(target=self._run_loop, daemon=True)
         self.thread.start()
-        print(f"[Vision] Detector thread started on camera index {self.camera_idx}")
+        print(f"[Vision] Live camera started on index {self.camera_idx}")
 
     def stop(self):
         self.running = False
         if self.thread and self.thread.is_alive():
-            self.thread.join(timeout=2.0)
-        print("[Vision] Detector stopped.")
+            self.thread.join(timeout=2.5)
+        with self.lock:
+            self.latest_frame_jpeg = None
+            self.latest_raw_jpeg = None
+            self.latest_state.update({
+                "camera_active": False,
+                "present": False,
+                "looking_at_screen": False,
+                "phone_detected": False,
+                "reading_book": False,
+                "fatigue_level": "normal",
+                "distraction_sec": 0,
+                "fps": 0.0,
+            })
+        print("[Vision] Live camera stopped & hardware released.")
 
     def get_state(self) -> Dict[str, Any]:
         with self.lock:
@@ -90,6 +107,10 @@ class VisionDetector:
     def get_jpeg(self) -> Optional[bytes]:
         with self.lock:
             return self.latest_frame_jpeg
+
+    def get_raw_jpeg(self) -> Optional[bytes]:
+        with self.lock:
+            return self.latest_raw_jpeg
 
     def _run_loop(self):
         cap = cv2.VideoCapture(self.camera_idx)
@@ -114,6 +135,7 @@ class VisionDetector:
             frame_counter += 1
             # Mirror horizontally for natural webcam feel
             frame = cv2.flip(frame, 1)
+            raw_ret, raw_jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
             h, w = frame.shape[:2]
 
             # 1. Face & Eye tracking (using 320x240 for max efficiency)
@@ -171,6 +193,7 @@ class VisionDetector:
 
             # State summary
             state = {
+                "camera_active": True,
                 "present": face_detected or yolo_cached_detections.get("person", False),
                 "looking_at_screen": face_detected,
                 "eyes_open": eyes_found or (fatigue == "normal"),
@@ -192,6 +215,8 @@ class VisionDetector:
                 self.latest_state = state
                 if ret_enc:
                     self.latest_frame_jpeg = jpeg.tobytes()
+                if raw_ret:
+                    self.latest_raw_jpeg = raw_jpeg.tobytes()
 
             # Throttle to target FPS
             elapsed = time.time() - start_t
@@ -200,6 +225,26 @@ class VisionDetector:
                 time.sleep(sleep_time)
 
         cap.release()
+
+    def analyze_image_local(self, image_bytes: bytes) -> Dict[str, Any]:
+        """Local OpenCV + YOLOv8n offline image analyzer fallback."""
+        try:
+            arr = np.frombuffer(image_bytes, dtype=np.uint8)
+            img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            if img is None:
+                return {"success": False, "error": "Could not decode image."}
+            h, w = img.shape[:2]
+            dets = self._run_yolo(img)
+            found = [k for k, v in dets.items() if v]
+            return {
+                "success": True,
+                "width": w,
+                "height": h,
+                "objects": found,
+                "summary": f"Image ({w}x{h}) analyzed locally." + (f" Detected: {', '.join(found)}." if found else "")
+            }
+        except Exception as e:
+            return {"success": False, "error": str(e)}
 
     def _run_yolo(self, frame: np.ndarray) -> Dict[str, bool]:
         """Runs fast YOLOv8n inference on 640x640 input."""

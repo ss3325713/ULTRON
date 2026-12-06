@@ -94,24 +94,31 @@ class ContextEngine:
         m_state = self.mode_manager.get_state() if self.mode_manager else None
 
         with self.lock:
-            is_present = bool(v_state.get("present", False))
+            camera_active = bool(v_state.get("camera_active", False))
             desk_transition = None
 
-            if is_present != self.was_present:
-                if is_present:
-                    away_duration = now - self.absent_start_time
-                    if away_duration >= 45.0:
-                        desk_transition = "just_arrived"
-                    self.present_start_time = now
-                else:
-                    presence_duration = now - self.present_start_time
-                    if presence_duration >= 60.0:
-                        desk_transition = "just_left"
-                    self.absent_start_time = now
-                self.was_present = is_present
-
-            presence_duration_sec = (now - self.present_start_time) if is_present else 0.0
-            absence_duration_sec = (now - self.absent_start_time) if not is_present else 0.0
+            if camera_active:
+                is_present = bool(v_state.get("present", False))
+                if is_present != self.was_present:
+                    if is_present:
+                        away_duration = now - self.absent_start_time
+                        if away_duration >= 45.0:
+                            desk_transition = "just_arrived"
+                        self.present_start_time = now
+                    else:
+                        presence_duration = now - self.present_start_time
+                        if presence_duration >= 60.0:
+                            desk_transition = "just_left"
+                        self.absent_start_time = now
+                    self.was_present = is_present
+                presence_duration_sec = (now - self.present_start_time) if is_present else 0.0
+                absence_duration_sec = (now - self.absent_start_time) if not is_present else 0.0
+            else:
+                # Camera is OFF (privacy default): assume active at computer without firing visual transitions
+                is_present = True
+                presence_duration_sec = now - self.present_start_time
+                absence_duration_sec = 0.0
+                self.was_present = True
 
             fatigue = v_state.get("fatigue_level", "normal")
             if fatigue in ["drowsy", "sleeping"]:
@@ -168,6 +175,7 @@ class ContextEngine:
 
             snapshot = {
                 "timestamp": now,
+                "camera_active": camera_active,
                 "mode": active_mode,
                 "mode_elapsed_sec": mode_elapsed_sec,
                 "present": is_present,

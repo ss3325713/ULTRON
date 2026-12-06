@@ -38,6 +38,7 @@ speaker = Speaker()
 brain = UltronBrain(db)
 brain.scheduler.set_dependencies(brain.executor, speaker)
 brain.mode_manager.set_dependencies(speaker=speaker)
+brain.set_vision_detector(vision)
 
 context_engine = ContextEngine(
     vision=vision,
@@ -125,8 +126,8 @@ async def lifespan(app: FastAPI):
     global main_loop
     main_loop = asyncio.get_running_loop()
 
-    print("[ULTRON] Booting autonomous subsystems...")
-    vision.start()
+    print("[ULTRON] Booting autonomous subsystems (Live Camera OFF by default)...")
+    # Do NOT start continuous webcam recording automatically; starts only on explicit Live Camera click.
     activity.start()
     brain.mode_manager.start()
     guardian.start()
@@ -165,24 +166,109 @@ async def get_index():
 
 @app.get("/video_feed")
 async def video_feed():
-    """MJPEG streaming route for live webcam preview."""
+    """On-demand MJPEG streaming route for live webcam preview."""
+    if not vision.running:
+        vision.start()
+
     async def frame_generator():
-        while True:
-            jpeg_bytes = vision.get_jpeg()
-            if jpeg_bytes:
-                yield (
-                    b"--frame\r\n"
-                    b"Content-Type: image/jpeg\r\n"
-                    b"Content-Length: " + str(len(jpeg_bytes)).encode() + b"\r\n\r\n" +
-                    jpeg_bytes + b"\r\n"
-                )
-            await asyncio.sleep(0.15)
+        try:
+            while vision.running:
+                jpeg_bytes = vision.get_jpeg()
+                if jpeg_bytes:
+                    yield (
+                        b"--frame\r\n"
+                        b"Content-Type: image/jpeg\r\n"
+                        b"Content-Length: " + str(len(jpeg_bytes)).encode() + b"\r\n\r\n" +
+                        jpeg_bytes + b"\r\n"
+                    )
+                await asyncio.sleep(0.15)
+        except asyncio.CancelledError:
+            pass
 
     return StreamingResponse(
         frame_generator(),
         media_type="multipart/x-mixed-replace; boundary=frame",
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"}
     )
+
+
+class CameraToggleRequest(BaseModel):
+    active: bool
+
+
+@app.post("/api/camera/toggle")
+async def camera_toggle_endpoint(req: CameraToggleRequest):
+    if req.active:
+        vision.start()
+    else:
+        vision.stop()
+    st = vision.get_state()
+    threadsafe_broadcast({"type": "state_update", "vision": st, "activity": activity.get_state()})
+    return {"status": "ok", "camera_active": st.get("camera_active", False), "vision": st}
+
+
+class ImageAnalysisRequest(BaseModel):
+    image_base64: str
+    mime_type: str = "image/jpeg"
+    prompt: str = ""
+
+
+@app.post("/api/analyze_image")
+async def analyze_image_endpoint(req: ImageAnalysisRequest):
+    b64_data = req.image_base64.strip()
+    mime = req.mime_type or "image/jpeg"
+    if b64_data.startswith("data:") and "," in b64_data:
+        header, b64_data = b64_data.split(",", 1)
+        if ";" in header and ":" in header:
+            mime = header.split(":", 1)[1].split(";", 1)[0]
+
+    try:
+        img_bytes = base64.b64decode(b64_data)
+    except Exception:
+        return JSONResponse({"error": "Invalid image encoding."}, status_code=400)
+
+    context_engine.record_user_message(req.prompt or "[Image Upload]")
+    result = brain.analyze_image(img_bytes, mime_type=mime, user_prompt=req.prompt)
+    result["mode_state"] = brain.mode_manager.get_state()
+
+    if result.get("action"):
+        threadsafe_broadcast({"type": "action_execution", "action": result["action"]})
+
+    # Speak concise summary if reply is long math, or full reply if short
+    spoken = result["reply"]
+    if len(spoken) > 360:
+        spoken = spoken[:350].rsplit(".", 1)[0] + ". Full step-by-step analysis is displayed on screen."
+    context_engine.record_ultron_speech(spoken)
+    speaker.speak(spoken, block=False)
+    return result
+
+
+class CameraSnapshotRequest(BaseModel):
+    prompt: str = ""
+
+
+@app.post("/api/camera/analyze_snapshot")
+async def analyze_camera_snapshot_endpoint(req: CameraSnapshotRequest):
+    if not vision.running:
+        return JSONResponse({"error": "Live camera is off. Turn on Live Camera first."}, status_code=400)
+
+    raw_jpg = vision.get_raw_jpeg() or vision.get_jpeg()
+    if not raw_jpg:
+        return JSONResponse({"error": "Camera frame not ready yet. Please retry in a moment."}, status_code=503)
+
+    context_engine.record_user_message(req.prompt or "[Live Camera Snapshot]")
+    result = brain.analyze_image(raw_jpg, mime_type="image/jpeg", user_prompt=req.prompt or "Analyze what I am showing on camera right now for my study.")
+    result["mode_state"] = brain.mode_manager.get_state()
+
+    if result.get("action"):
+        threadsafe_broadcast({"type": "action_execution", "action": result["action"]})
+
+    spoken = result["reply"]
+    if len(spoken) > 360:
+        spoken = spoken[:350].rsplit(".", 1)[0] + ". Full analysis is shown on your screen."
+    context_engine.record_ultron_speech(spoken)
+    speaker.speak(spoken, block=False)
+    return result
 
 
 class ChatRequest(BaseModel):
