@@ -22,30 +22,42 @@ DEFAULT_VOICE = "en-US-BrianMultilingualNeural"
 
 
 def sanitize_for_speech(text: str) -> str:
-    """Cleans text and LaTeX math so TTS sounds fluid, human, and conversational."""
+    """Cleans text and LaTeX math so TTS sounds fluid, human, and teacher-like."""
+    text = re.sub(r"\[\[TEACHER_VOICE:\s*[\s\S]*?\]\]", " ", text)
+    text = re.sub(r"\[\[/?SOL\]\]", " ", text)
     text = re.sub(r"```[\s\S]*?```", "Here is the code solution.", text)
     text = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", text)
-    # Convert common LaTeX math to natural spoken phrasing
+    # Convert LaTeX and algebraic symbols to natural spoken teacher English
     text = re.sub(r"\\frac\{([^}]+)\}\{([^}]+)\}", r"\1 over \2", text)
     text = re.sub(r"\\sqrt\{([^}]+)\}", r"square root of \1", text)
     text = re.sub(r"\\times|\\cdot", " times ", text)
     text = re.sub(r"\\div", " divided by ", text)
     text = re.sub(r"\\pm", " plus or minus ", text)
+    text = re.sub(r"\\pi\b", " pi ", text)
+    text = re.sub(r"\\theta\b", " theta ", text)
+    text = re.sub(r"\\int\b", " the integral of ", text)
+    text = re.sub(r"\\approx", " is approximately ", text)
+    text = re.sub(r"\\neq", " is not equal to ", text)
+    text = re.sub(r"\\leq", " is less than or equal to ", text)
+    text = re.sub(r"\\geq", " is greater than or equal to ", text)
     text = re.sub(r"\^2\b", " squared ", text)
     text = re.sub(r"\^3\b", " cubed ", text)
     text = re.sub(r"\^\{([^}]+)\}", r" to the power of \1", text)
     text = re.sub(r"\\[a-zA-Z]+", " ", text)
+    text = re.sub(r"\+", " plus ", text)
+    text = re.sub(r"=", " equals ", text)
+    text = re.sub(r"(?<=\s)-(?=\s)", " minus ", text)
     text = re.sub(r"^#{1,6}\s+", "", text, flags=re.MULTILINE)
     text = re.sub(r"^\s*[-*•]\s+", "", text, flags=re.MULTILINE)
     text = re.sub(r"\*{1,3}([^*]+)\*{1,3}", r"\1", text)
     text = re.sub(r"`([^`]+)`", r"\1", text)
-    text = re.sub(r"[^\w\s.,!?'\"+=%-]", " ", text)
+    text = re.sub(r"[^\w\s.,!?'\"%-]", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
     return text
 
 
-def extract_spoken_lead(clean_text: str, max_chars: int = 170) -> str:
-    """Keeps long math/notes explanations punchy for instant speech while full steps stay on screen."""
+def extract_spoken_lead(clean_text: str, max_chars: int = 360) -> str:
+    """Keeps long explanations natural and punchy while letting teacher walkthroughs finish cleanly."""
     if len(clean_text) <= max_chars:
         return clean_text
     sentences = split_sentences(clean_text)
@@ -155,7 +167,7 @@ class Speaker:
     def speak(self, text: str, block: bool = False):
         if self.output_target == "mute":
             return
-        clean_text = extract_spoken_lead(sanitize_for_speech(text), max_chars=200)
+        clean_text = extract_spoken_lead(sanitize_for_speech(text), max_chars=360)
         if not clean_text:
             return
 

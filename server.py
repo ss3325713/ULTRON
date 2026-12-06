@@ -235,9 +235,9 @@ async def analyze_image_endpoint(req: ImageAnalysisRequest):
     if result.get("action"):
         threadsafe_broadcast({"type": "action_execution", "action": result["action"]})
 
-    # Speak concise summary if reply is long math, or full reply if short
-    spoken = result["reply"]
-    if len(spoken) > 360:
+    # Speak teacher narration if present, else fall back to sanitized reply
+    spoken = result.get("spoken") or result["reply"]
+    if not result.get("spoken") and len(spoken) > 360:
         spoken = spoken[:350].rsplit(".", 1)[0] + ". Full step-by-step analysis is displayed on screen."
     context_engine.record_ultron_speech(spoken)
     speaker.speak(spoken, block=False)
@@ -264,8 +264,8 @@ async def analyze_camera_snapshot_endpoint(req: CameraSnapshotRequest):
     if result.get("action"):
         threadsafe_broadcast({"type": "action_execution", "action": result["action"]})
 
-    spoken = result["reply"]
-    if len(spoken) > 360:
+    spoken = result.get("spoken") or result["reply"]
+    if not result.get("spoken") and len(spoken) > 360:
         spoken = spoken[:350].rsplit(".", 1)[0] + ". Full analysis is shown on your screen."
     context_engine.record_ultron_speech(spoken)
     speaker.speak(spoken, block=False)
@@ -304,9 +304,10 @@ async def chat_endpoint(req: ChatRequest):
 
     result["mode_state"] = brain.mode_manager.get_state()
 
-    # Speak response through speaker asynchronously and track context
-    context_engine.record_ultron_speech(result["reply"])
-    speaker.speak(result["reply"], block=False)
+    # Speak teacher narration when present (so solutions read warmly like a tutor), else full reply
+    spoken_text = result.get("spoken") or result["reply"]
+    context_engine.record_ultron_speech(spoken_text)
+    speaker.speak(spoken_text, block=False)
 
     return result
 

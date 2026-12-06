@@ -928,8 +928,12 @@
         }
 
         function formatMessageWithMath(rawText) {
+            // Strip any stray teacher narration markers if present
+            let cleanRaw = String(rawText || '').replace(/\[\[TEACHER_VOICE:[\s\S]*?\]\]/g, '').trim();
+
+            // Protect math expressions BEFORE highlighting & HTML escaping
             const mathTokens = [];
-            let text = rawText.replace(/\$\$([\s\S]+?)\$\$|\$([^\n$]+?)\$/g, (m) => {
+            let text = cleanRaw.replace(/\$\$([\s\S]+?)\$\$|\$([^\n$]+?)\$/g, (m) => {
                 mathTokens.push(m);
                 return `@@MATH_${mathTokens.length - 1}@@`;
             });
@@ -939,10 +943,26 @@
                 return `@@CODE_${codeTokens.length - 1}@@`;
             });
 
+            // Mark ONLY the final solution block in a distinct color token
+            const hasExplicitSol = /\[\[SOL\]\][\s\S]*?\[\[\/SOL\]\]/.test(text);
+            text = text.replace(/\[\[SOL\]\]([\s\S]*?)\[\[\/SOL\]\]/g, (_, solBody) => {
+                return `@@SOL_START@@${solBody.trim()}@@SOL_END@@`;
+            });
+            if (!hasExplicitSol) {
+                text = text.replace(/(\*\*(?:Final Answer|Solution|Answer):\*\*)\s*(?:\n+)?([^\n]+)/i, (_, lbl, ans) => {
+                    return `${lbl}\n@@SOL_START@@${ans.trim()}@@SOL_END@@`;
+                });
+            }
+
             text = escapeHtml(text);
             text = text.replace(/\*\*(.+?)\*\*/g, '<strong class="text-white font-semibold">$1</strong>');
             text = text.replace(/`([^`]+)`/g, '<code class="px-1.5 py-0.5 rounded bg-white/10 text-cyan-300 font-mono text-xs">$1</code>');
             text = text.replace(/\n/g, '<br>');
+
+            // Render distinct emerald highlight box around ONLY the final solution
+            text = text.replace(/@@SOL_START@@([\s\S]*?)@@SOL_END@@/g, (_, inner) => {
+                return `<div class="mt-2 inline-block px-3.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 font-bold shadow-sm shadow-emerald-500/20">${inner}</div>`;
+            });
 
             mathTokens.forEach((tok, idx) => { text = text.replace(`@@MATH_${idx}@@`, escapeHtml(tok)); });
             codeTokens.forEach((tok, idx) => { text = text.replace(`@@CODE_${idx}@@`, tok); });

@@ -31,7 +31,11 @@ Key Characteristics:
    - `[[ACTION:START_STUDY|subject=Core Learning|minutes=30]]` (starts Study Mode + Study Timer)
    - `[[ACTION:START_TIMER|minutes=10|outside=true]]` (starts an independent Outside Timer)
    - `[[ACTION:START_CODING]]` / `[[ACTION:START_BREAK|minutes=5]]` / `[[ACTION:EXIT_MODE]]`
-3. Mathematical & Numerical Clarity: Whenever solving math, physics, or numericals, ALWAYS solve step-by-step with clear labels (Step 1, Step 2...) and use LaTeX (`$...$` inline and `$$...$$` display blocks) with proper fractions (`\\frac{{a}}{{b}}`), powers, and units so equations render clearly.
+3. Mathematical & Numerical Clarity: Whenever solving math, physics, or numericals, ALWAYS solve step-by-step with clear labels (Step 1, Step 2...) and use LaTeX (`$...$` inline and `$$...$$` display blocks) with proper fractions (`\\frac{{a}}{{b}}`), powers, and units so equations render clearly. Conclude ONLY the final answer inside `[[SOL]]...[[/SOL]]` after `**Final Answer:**`, e.g.:
+   `**Final Answer:**
+[[SOL]]$$x = 5$$[[/SOL]]`
+   Never wrap explanation steps inside `[[SOL]]`. Also append a hidden narration tag at the very end when giving any solution or teaching explanation so your voice reads it warmly like a real teacher:
+   `[[TEACHER_VOICE: <2-3 natural spoken sentences, no LaTeX symbols, guiding through the key intuition and stating the final answer warmly>]]`
 4. Study Mentor Intelligence: Explain tough concepts intuitively with examples, active recall checks, and encouragement.
 5. Concise & Natural Voice: For casual chat and confirmations, stay tight (1-3 sentences) so speech synthesis feels instant.
 """
@@ -412,7 +416,12 @@ class UltronBrain:
             reply = sym_res["reply"]
             action_data = {"type": "sympy_math", "kind": sym_res["kind"], "latex": sym_res["latex"]}
             self._record_interaction(user_message, reply)
-            return {"reply": reply, "action": action_data, "emotion": "analytical"}
+            return {
+                "reply": reply,
+                "spoken": sym_res.get("spoken"),
+                "action": action_data,
+                "emotion": "analytical",
+            }
 
         # ----------------------------------------------------
         # TASK SCHEDULER & EVENT-DRIVEN AUTOMATION INTENTS
@@ -823,7 +832,8 @@ class UltronBrain:
             extra_guidance = (
                 "STUDY MODE GUIDANCE: The user is actively studying. Be an exceptional tutor & study companion. "
                 "If solving any numerical, physics, chemistry, or math question, ALWAYS show clear numbered steps (Step 1, Step 2, ...) "
-                "and format all equations, fractions (\\frac{a}{b}), roots, and final answers using LaTeX ($...$ inline or $$...$$ display blocks).\n"
+                "with LaTeX ($...$ inline or $$...$$ display blocks), wrap ONLY the final answer in [[SOL]]...[[/SOL]] after **Final Answer:**, "
+                "and finish with [[TEACHER_VOICE: <2 warm conversational sentences walking through the concept and final answer like a real teacher>]].\n"
             )
 
         context_prompt = (
@@ -874,8 +884,30 @@ class UltronBrain:
                 ms = self.mode_manager.set_mode("companion", trigger_phrase=user_message, window_title=active_window)
                 action_data = {"type": "mode_change", "mode_state": ms}
 
+        reply, spoken_teacher = self._extract_teacher_voice(reply)
         self._record_interaction(user_message, reply)
-        return {"reply": reply, "action": action_data, "emotion": "attentive"}
+        return {"reply": reply, "spoken": spoken_teacher, "action": action_data, "emotion": "attentive"}
+
+    def _extract_teacher_voice(self, reply: str) -> tuple:
+        """Extracts optional [[TEACHER_VOICE: ...]] narration cleanly and provides a teacher-style fallback for solutions."""
+        tv_match = re.search(r"\[\[TEACHER_VOICE:\s*([\s\S]*?)\]\]", reply)
+        spoken = None
+        if tv_match:
+            spoken = tv_match.group(1).strip()
+            reply = re.sub(r"\s*\[\[TEACHER_VOICE:\s*[\s\S]*?\]\]", "", reply).strip()
+        elif "[[SOL]]" in reply or "**Final Answer:**" in reply or "Step 1" in reply:
+            sol_m = re.search(r"\[\[SOL\]\]([\s\S]*?)\[\[/SOL\]\]", reply)
+            if not sol_m:
+                sol_m = re.search(r"\*\*Final Answer:\*\*\s*([^\n]+)", reply)
+            step_m = re.search(r"Step 1[:\s-]*([^\n.]+)", reply)
+            if sol_m:
+                ans = re.sub(r"\$", "", sol_m.group(1)).strip()
+                if step_m:
+                    hint = step_m.group(1).strip()
+                    spoken = f"Let's walk through this together. We start by {hint[0].lower() + hint[1:] if len(hint) > 1 else hint}, and putting everything together, our final answer is {ans}."
+                else:
+                    spoken = f"Alright, walking straight to the result — the final answer comes out to {ans}. Take a look at the steps on screen and tell me if anything feels tricky."
+        return reply, spoken
 
     def _call_gemini_or_ollama(self, prompt: str) -> Optional[str]:
         return self._call_gemini(prompt) or self._call_ollama(prompt)
@@ -1039,7 +1071,8 @@ ULTRON:"""
             "Instructions:\n"
             "- Carefully examine all text, diagrams, formulas, graphs, code, or objects visible in the image.\n"
             "- If the image shows a math, physics, or science numerical/question, solve it STEP-BY-STEP (Step 1, Step 2, ...) "
-            "using clear LaTeX ($...$ inline and $$...$$ display blocks with \\frac{a}{b} fractions) and highlight the final answer.\n"
+            "using clear LaTeX ($...$ inline and $$...$$ display blocks with \\frac{a}{b} fractions), conclude ONLY the final answer inside **Final Answer:**\\n[[SOL]]$$...$$[[/SOL]], "
+            "and append [[TEACHER_VOICE: <2 warm conversational sentences teaching the intuition and final answer aloud>]].\n"
             "- If the image contains study notes, textbook pages, or slides, summarize the core concepts clearly.\n"
             "- If the image contains a software error or code, diagnose the issue and show the fix.\n"
             "- Be truthful: never guess details you cannot clearly see.\n"
@@ -1075,6 +1108,7 @@ ULTRON:"""
             else:
                 reply = f"I couldn't reach cloud vision to read the details in that image, {USER_NAME}. Check network access and try again."
 
+        reply, spoken_teacher = self._extract_teacher_voice(reply)
         action_data = {
             "type": "image_analysis",
             "engine": engine_used,
@@ -1082,4 +1116,4 @@ ULTRON:"""
             "local_details": local_info,
         }
         self._record_interaction(clean_prompt or "[Uploaded Image]", reply)
-        return {"reply": reply, "action": action_data, "emotion": "analytical"}
+        return {"reply": reply, "spoken": spoken_teacher, "action": action_data, "emotion": "analytical"}

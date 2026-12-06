@@ -1,7 +1,8 @@
 """ULTRON Open-Source Symbolic Math & Step-by-Step Solver (Powered by SymPy).
 
-Solves algebra, equations, calculus (derivatives, integrals, limits), factoring,
-and simplification offline with 100% mathematical accuracy and formatted LaTeX output.
+Solves algebra, equations, calculus (derivatives, integrals, factoring, simplification)
+offline with 100% mathematical accuracy, highlighting ONLY the final solution block cleanly
+and producing natural teacher-style spoken explanations.
 """
 
 import re
@@ -18,6 +19,25 @@ TRANSFORMATIONS = standard_transformations + (
     implicit_multiplication_application,
     convert_xor,
 )
+
+
+def expr_to_spoken(expr_str: str) -> str:
+    """Converts a SymPy expression or LaTeX string into warm spoken English."""
+    s = str(expr_str)
+    s = re.sub(r"\\frac\{([^}]+)\}\{([^}]+)\}", r"\1 over \2", s)
+    s = re.sub(r"\\sqrt\{([^}]+)\}", r"the square root of \1", s)
+    s = s.replace("\\pi", " pi ").replace("\\theta", " theta ")
+    s = s.replace("\\quad", " ")
+    s = s.replace("**2", " squared ").replace("^2", " squared ")
+    s = s.replace("**3", " cubed ").replace("^3", " cubed ")
+    s = re.sub(r"\*\*(\d+)|\^\{(\d+)\}", lambda m: f" to the power of {m.group(1) or m.group(2)} ", s)
+    s = s.replace(")(", " times ")
+    s = s.replace("*", " ").replace("/", " over ").replace("+", " plus ").replace("=", " equals ")
+    s = re.sub(r"\s-\s", " minus ", s)
+    s = re.sub(r"^-\s*", "negative ", s)
+    s = re.sub(r"[{}()\\]", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
 
 
 class SymPyMathSolver:
@@ -55,13 +75,17 @@ class SymPyMathSolver:
                     f"$$f({sp.latex(var)}) = {sp.latex(expr)}$$\n\n"
                     f"**Step 2:** Apply differentiation rules term-by-term:\n"
                     f"$$\\frac{{d}}{{d{sp.latex(var)}}} \\left({sp.latex(expr)}\\right) = {sp.latex(res)}$$\n\n"
-                    f"**Final Answer:** $${sp.latex(res)}$$"
+                    f"**Final Answer:**\n[[SOL]]$${sp.latex(res)}$$[[/SOL]]"
                 )
-                return {"success": True, "kind": "derivative", "latex": sp.latex(res), "reply": reply}
+                spoken = (
+                    f"Let's differentiate {expr_to_spoken(expr)} with respect to {var.name}. "
+                    f"Applying the differentiation rules term by term gives our final derivative: {expr_to_spoken(res)}."
+                )
+                return {"success": True, "kind": "derivative", "latex": sp.latex(res), "reply": reply, "spoken": spoken}
             except Exception:
                 return None
 
-        # 2. Integral (indefinite or definite)
+        # 2. Integral
         int_m = re.search(
             r"\b(?:integrate|integral\s+of|antiderivative\s+of)\s+(.+)",
             low
@@ -76,15 +100,18 @@ class SymPyMathSolver:
                     f"Using SymPy symbolic integration:\n\n"
                     f"**Step 1:** Set up the integral with respect to ${sp.latex(var)}$:\n"
                     f"$$\\int \\left({sp.latex(expr)}\\right) d{sp.latex(var)}$$\n\n"
-                    f"**Step 2:** Evaluate the antiderivative and include constant $C$:\n"
-                    f"$$= {sp.latex(res)} + C$$\n\n"
-                    f"**Final Answer:** $${sp.latex(res)} + C$$"
+                    f"**Step 2:** Evaluate the antiderivative and include constant $C$:\n\n"
+                    f"**Final Answer:**\n[[SOL]]$${sp.latex(res)} + C$$[[/SOL]]"
                 )
-                return {"success": True, "kind": "integral", "latex": sp.latex(res), "reply": reply}
+                spoken = (
+                    f"To integrate {expr_to_spoken(expr)} with respect to {var.name}, we find its antiderivative "
+                    f"and add the constant C. The final result is {expr_to_spoken(res)}, plus C."
+                )
+                return {"success": True, "kind": "integral", "latex": sp.latex(res), "reply": reply, "spoken": spoken}
             except Exception:
                 return None
 
-        # 3. Algebraic Equation (contains '=' and math intent or expression)
+        # 3. Algebraic Equation
         eq_m = re.search(r"(?:solve(?:\s+the\s+equation)?(?:\s+for\s+[a-z])?\s*:?\s*)?([a-z0-9\^\*\+\-\/\(\)\s\.]+=[a-z0-9\^\*\+\-\/\(\)\s\.]+)$", low)
         if eq_m and any(ch in eq_m.group(1) for ch in ["x", "y", "t", "^", "+", "-", "*", "/"]):
             eq_str = self._clean_expr_str(eq_m.group(1))
@@ -102,15 +129,22 @@ class SymPyMathSolver:
                     sols = sp.solve(eq, var)
                     sol_latex = ", \\quad ".join([f"{sp.latex(var)} = {sp.latex(s)}" for s in sols]) if sols else "\\text{No solution}"
                     reply = (
-                        f"Solved symbolically with SymPy:\n\n"
+                        f"Let's solve this step by step:\n\n"
                         f"**Step 1:** Start with the given equation:\n"
                         f"$${sp.latex(lhs)} = {sp.latex(rhs)}$$\n\n"
                         f"**Step 2:** Move all terms to one side and simplify:\n"
                         f"$${sp.latex(rearranged)} = 0$$\n\n"
-                        f"**Step 3:** Solve for ${sp.latex(var)}$:\n"
-                        f"$${sol_latex}$$"
+                        f"**Final Answer:**\n[[SOL]]$${sol_latex}$$[[/SOL]]"
                     )
-                    return {"success": True, "kind": "equation", "latex": sol_latex, "reply": reply}
+                    if sols:
+                        sol_words = " or ".join([f"{var.name} equals {expr_to_spoken(s)}" for s in sols])
+                        spoken = (
+                            f"Let's solve {expr_to_spoken(lhs)} equals {expr_to_spoken(rhs)} together. "
+                            f"First we gather all terms on one side and simplify. Solving for {var.name} gives us {sol_words}."
+                        )
+                    else:
+                        spoken = "After simplifying the equation, there is no real solution for this variable."
+                    return {"success": True, "kind": "equation", "latex": sol_latex, "reply": reply, "spoken": spoken}
                 except Exception:
                     return None
 
@@ -124,9 +158,13 @@ class SymPyMathSolver:
                 op_name = "Factorize" if "factor" in low else "Simplify"
                 reply = (
                     f"**Step 1:** Expression:\n$${sp.latex(expr)}$$\n\n"
-                    f"**Step 2:** {op_name}:\n$${sp.latex(res)}$$"
+                    f"**Final Answer:**\n[[SOL]]$${sp.latex(res)}$$[[/SOL]]"
                 )
-                return {"success": True, "kind": op_name.lower(), "latex": sp.latex(res), "reply": reply}
+                spoken = (
+                    f"Taking the expression {expr_to_spoken(expr)}, we {op_name.lower()} it step by step "
+                    f"to get {expr_to_spoken(res)}."
+                )
+                return {"success": True, "kind": op_name.lower(), "latex": sp.latex(res), "reply": reply, "spoken": spoken}
             except Exception:
                 return None
 
