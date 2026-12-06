@@ -114,7 +114,30 @@ class MemoryDB:
                 difficulty_score REAL DEFAULT 0.5,
                 last_studied_at REAL
             );
+
+            CREATE TABLE IF NOT EXISTS cornell_notes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                topic TEXT,
+                cues TEXT,
+                notes TEXT,
+                summary TEXT,
+                created_at REAL
+            );
+
+            CREATE TABLE IF NOT EXISTS study_deadlines (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT,
+                subject TEXT,
+                due_timestamp REAL,
+                completed INTEGER DEFAULT 0,
+                created_at REAL
+            );
             """)
+            # Ensure fsrs_json exists on flashcards for existing databases
+            try:
+                cursor.execute("ALTER TABLE flashcards ADD COLUMN fsrs_json TEXT DEFAULT ''")
+            except Exception:
+                pass
             conn.commit()
 
     def add_chat(self, role: str, message: str, emotion: str = "neutral", metadata: Optional[Dict] = None):
@@ -338,4 +361,52 @@ class MemoryDB:
         with self._get_connection() as conn:
             cur = conn.cursor()
             cur.execute("SELECT * FROM study_topics ORDER BY last_studied_at DESC")
+            return [dict(r) for r in cur.fetchall()]
+
+    def update_flashcard_fsrs(self, card_id: int, next_review_at: float, fsrs_json: str, quality: int):
+        with self._get_connection() as conn:
+            conn.cursor().execute(
+                "UPDATE flashcards SET next_review_at = ?, fsrs_json = ?, last_quality = ? WHERE id = ?",
+                (next_review_at, fsrs_json, quality, card_id)
+            )
+            conn.commit()
+
+    # --- Cornell Notes ---
+    def add_cornell_note(self, topic: str, cues: str, notes: str, summary: str) -> int:
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO cornell_notes (topic, cues, notes, summary, created_at) VALUES (?, ?, ?, ?, ?)",
+                (topic.strip(), cues.strip(), notes.strip(), summary.strip(), time.time())
+            )
+            conn.commit()
+            return cur.lastrowid
+
+    def get_cornell_notes(self, topic: Optional[str] = None, limit: int = 10) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            if topic:
+                cur.execute("SELECT * FROM cornell_notes WHERE lower(topic) LIKE ? ORDER BY id DESC LIMIT ?", (f"%{topic.lower()}%", limit))
+            else:
+                cur.execute("SELECT * FROM cornell_notes ORDER BY id DESC LIMIT ?", (limit,))
+            return [dict(r) for r in cur.fetchall()]
+
+    # --- Study Deadlines / Exams ---
+    def add_study_deadline(self, title: str, subject: str, due_timestamp: float) -> int:
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                "INSERT INTO study_deadlines (title, subject, due_timestamp, completed, created_at) VALUES (?, ?, ?, 0, ?)",
+                (title.strip(), subject.strip(), due_timestamp, time.time())
+            )
+            conn.commit()
+            return cur.lastrowid
+
+    def get_study_deadlines(self, include_completed: bool = False) -> List[Dict[str, Any]]:
+        with self._get_connection() as conn:
+            cur = conn.cursor()
+            if include_completed:
+                cur.execute("SELECT * FROM study_deadlines ORDER BY due_timestamp ASC")
+            else:
+                cur.execute("SELECT * FROM study_deadlines WHERE completed = 0 AND due_timestamp >= ? ORDER BY due_timestamp ASC", (time.time() - 86400,))
             return [dict(r) for r in cur.fetchall()]

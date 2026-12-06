@@ -160,10 +160,20 @@
                 <div>
                     <label class="block text-[10px] text-slate-400 mb-1">Voice Model</label>
                     <select id="voice-select" onchange="changeVoice(this.value)" class="w-full bg-slate-950/80 border border-white/15 rounded-lg px-2 py-1.5 text-slate-200 focus:outline-none">
-                        <option value="en-US-BrianMultilingualNeural">Brian (Warm Neural)</option>
-                        <option value="en-US-ChristopherNeural">Christopher (Engaging)</option>
+                        <option value="en-US-BrianMultilingualNeural">Brian (Warm Neural • Streamed)</option>
+                        <option value="en-IN-PrabhatNeural">Prabhat (Indian Neural Male)</option>
+                        <option value="en-US-ChristopherNeural">Christopher (Engaging Neural)</option>
                         <option value="en-US-GuyNeural">Guy (Casual Male)</option>
+                        <option value="browser-instant">Instant Voice (0ms Zero-Delay)</option>
                         <option value="local-piper">Piper (100% Offline)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-[10px] text-slate-400 mb-1">Mic Recognition Accent</label>
+                    <select id="stt-lang-select" onchange="changeSttLang(this.value)" class="w-full bg-slate-950/80 border border-white/15 rounded-lg px-2 py-1.5 text-slate-200 focus:outline-none">
+                        <option value="en-IN" selected>English (India — High Accuracy)</option>
+                        <option value="en-US">English (US)</option>
+                        <option value="en-GB">English (UK)</option>
                     </select>
                 </div>
                 <div>
@@ -580,10 +590,11 @@
                     applyModeAndTimers(data.mode_state);
                 } else if (data.type === 'intervention') {
                     appendMessage('ultron', data.text, true);
-                    lastUltronReply = data.text;
+                    recordUltronUtterance(data.text);
                     updateOrbBubble(data.text);
                 } else if (data.type === 'audio_playback') {
-                    playBrowserAudio(data.audio_base64);
+                    if (data.text) recordUltronUtterance(data.text);
+                    enqueueBrowserAudio(data.audio_base64, data.mime_type || 'audio/mp3', data.text || '');
                 } else if (data.type === 'action_execution') {
                     renderVisualAction(data.action);
                     if (data.action && data.action.mode_state) applyModeAndTimers(data.action.mode_state);
@@ -905,7 +916,7 @@
                     });
                 }
                 const data = await resp.json();
-                lastUltronReply = data.reply || "";
+                if (data.reply) recordUltronUtterance(data.reply);
                 appendMessage('ultron', data.reply);
                 updateOrbBubble(data.reply);
                 if (data.mode_state) applyModeAndTimers(data.mode_state);
@@ -1048,23 +1059,150 @@
         }
 
         // ==========================================
-        // AUDIO PLAYBACK & CONTINUOUS SILENT MIC
+        // QUEUED AUDIO PLAYBACK, AEC & ZERO-SELF-ECHO ENGINE
         // ==========================================
-        function playBrowserAudio(base64) {
-            isUltronSpeaking = true;
-            updateSphereState("speaking");
-            const audio = document.getElementById('ultron-audio');
-            audio.src = 'data:audio/mp3;base64,' + base64;
-            const indicator = document.getElementById('audio-indicator');
-            indicator.classList.remove('hidden');
-            audio.play().catch(e => console.log('Autoplay caught:', e));
-            audio.onended = () => {
-                indicator.classList.add('hidden');
-                setTimeout(() => {
-                    isUltronSpeaking = false;
+        let audioQueue = [];
+        let isAudioQueueDraining = false;
+        let ultronSpeechEndedAt = 0;
+        let dirtyEchoUtterance = false;
+        let recentUltronUtterances = [];
+        let sttLang = localStorage.getItem('ultron_stt_lang') || 'en-IN';
+        let aecMicStream = null;
+
+        function recordUltronUtterance(text) {
+            if (!text) return;
+            lastUltronReply = text;
+            const norm = normalizeWords(text).join(' ');
+            if (norm) {
+                recentUltronUtterances.push({ text: norm, words: normalizeWords(text), at: Date.now() });
+                if (recentUltronUtterances.length > 4) recentUltronUtterances.shift();
+            }
+        }
+
+        function normalizeWords(str) {
+            return String(str).toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(w => w.length > 0);
+        }
+
+        function isSelfEcho(transcript) {
+            const words = normalizeWords(transcript);
+            if (words.length === 0) return true;
+            const cleanJoin = words.join(' ');
+            const now = Date.now();
+
+            // Check within 7s of recent Ultron output
+            for (const entry of recentUltronUtterances) {
+                if ((now - entry.at) > 9000 && !dirtyEchoUtterance) continue;
+                if (entry.text.includes(cleanJoin) && words.length >= 1) return true;
+
+                // Word overlap ratio against what Ultron just spoke
+                const uSet = new Set(entry.words);
+                let hits = 0;
+                for (const w of words) { if (uSet.has(w)) hits++; }
+                const overlap = hits / words.length;
+                if (overlap >= 0.45 && (isUltronSpeaking || (now - ultronSpeechEndedAt) < 6500)) {
+                    return true;
+                }
+
+                // 2-word phrase tail echo check
+                if (words.length >= 2) {
+                    for (let i = 0; i < words.length - 1; i++) {
+                        const bigram = words[i] + ' ' + words[i + 1];
+                        if (entry.text.includes(bigram) && (now - ultronSpeechEndedAt) < 6500) {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        function changeSttLang(lang) {
+            sttLang = lang;
+            localStorage.setItem('ultron_stt_lang', lang);
+            if (liveRecognition) liveRecognition.lang = lang;
+            if (singleRecognition) singleRecognition.lang = lang;
+        }
+
+        function enqueueBrowserAudio(base64, mimeType, text) {
+            audioQueue.push({ base64, mimeType: mimeType || 'audio/mp3', text: text || '' });
+            drainAudioQueue();
+        }
+
+        function finishSpeechSession() {
+            isAudioQueueDraining = false;
+            isUltronSpeaking = false;
+            ultronSpeechEndedAt = Date.now();
+            document.getElementById('audio-indicator').classList.add('hidden');
+            // Wait quietly for room speaker echo to settle without stopping mic (zero tick!)
+            setTimeout(() => {
+                if (!isUltronSpeaking) {
                     updateSphereState(isLiveVoiceActive ? "listening" : "idle");
-                }, 200);
+                }
+            }, 650);
+        }
+
+        function drainAudioQueue() {
+            if (isAudioQueueDraining) return;
+            if (audioQueue.length === 0) {
+                finishSpeechSession();
+                return;
+            }
+            isAudioQueueDraining = true;
+            isUltronSpeaking = true;
+            dirtyEchoUtterance = true;
+            updateSphereState("speaking");
+            document.getElementById('audio-indicator').classList.remove('hidden');
+
+            const item = audioQueue.shift();
+
+            // Zero-latency Browser Instant Speech option
+            if (item.mimeType === 'browser-instant' && 'speechSynthesis' in window) {
+                const utter = new SpeechSynthesisUtterance(item.text);
+                utter.rate = 1.06;
+                utter.pitch = 0.96;
+                const voices = window.speechSynthesis.getVoices() || [];
+                const malePref = voices.find(v => /male|david|mark|daniel|guy|prabhat|rishi|google uk english male/i.test(v.name) && /en/i.test(v.lang))
+                              || voices.find(v => /en/i.test(v.lang));
+                if (malePref) utter.voice = malePref;
+                utter.onend = () => {
+                    isAudioQueueDraining = false;
+                    drainAudioQueue();
+                };
+                utter.onerror = () => {
+                    isAudioQueueDraining = false;
+                    drainAudioQueue();
+                };
+                window.speechSynthesis.speak(utter);
+                return;
+            }
+
+            const audio = document.getElementById('ultron-audio');
+            audio.src = `data:${item.mimeType};base64,${item.base64}`;
+            audio.onended = () => {
+                isAudioQueueDraining = false;
+                drainAudioQueue();
             };
+            audio.onerror = () => {
+                isAudioQueueDraining = false;
+                drainAudioQueue();
+            };
+            audio.play().catch(e => {
+                console.log('Autoplay caught:', e);
+                isAudioQueueDraining = false;
+                drainAudioQueue();
+            });
+        }
+
+        function stopAllUltronAudio() {
+            audioQueue = [];
+            isAudioQueueDraining = false;
+            isUltronSpeaking = false;
+            ultronSpeechEndedAt = Date.now();
+            const audio = document.getElementById('ultron-audio');
+            if (audio) { audio.pause(); audio.currentTime = 0; }
+            if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch(e) {} }
+            document.getElementById('audio-indicator').classList.add('hidden');
+            fetch('/api/voice/interrupt', { method: 'POST' }).catch(() => {});
         }
 
         function toggleLiveSphereFromOrb() {
@@ -1081,6 +1219,16 @@
             document.getElementById('text-input-bar').classList.add('hidden');
             document.getElementById('live-call-bar').classList.remove('hidden');
             try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch(e) {}
+
+            // Request hardware Acoustic Echo Cancellation + Noise Suppression stream
+            try {
+                if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && !aecMicStream) {
+                    aecMicStream = await navigator.mediaDevices.getUserMedia({
+                        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+                    });
+                }
+            } catch(e) {}
+
             startLiveVoiceLoop();
             updateSphereState("listening");
             updateOrbBubble("I'm listening, Sumit...");
@@ -1091,6 +1239,10 @@
             document.getElementById('live-call-bar').classList.add('hidden');
             document.getElementById('text-input-bar').classList.remove('hidden');
             if (liveRecognition) { try { liveRecognition.stop(); } catch(e) {} liveRecognition = null; }
+            if (aecMicStream) {
+                aecMicStream.getTracks().forEach(t => t.stop());
+                aecMicStream = null;
+            }
             if (wakeLock) { wakeLock.release(); wakeLock = null; }
             updateSphereState("idle");
             updateOrbBubble("How can I help you today? 😊");
@@ -1125,29 +1277,70 @@
             }
         }
 
+        function pickBestTranscript(resultObj) {
+            // Check up to 3 alternatives for domain clarity or highest confidence
+            let best = resultObj[0].transcript.trim();
+            let bestScore = resultObj[0].confidence || 0.7;
+            const domainHint = /\b(?:ultron|study|mode|timer|chemistry|physics|math|calculus|youtube|spotify|quiz|cornell|solve)\b/i;
+
+            for (let i = 0; i < resultObj.length; i++) {
+                const cand = resultObj[i].transcript.trim();
+                const conf = resultObj[i].confidence || 0.5;
+                if (domainHint.test(cand) && conf >= 0.45) {
+                    return { text: cand, confidence: conf };
+                }
+                if (conf > bestScore) {
+                    best = cand;
+                    bestScore = conf;
+                }
+            }
+            return { text: best, confidence: bestScore };
+        }
+
         function startLiveVoiceLoop() {
             const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
             liveRecognition = new SpeechRec();
             liveRecognition.continuous = true;
             liveRecognition.interimResults = true;
-            liveRecognition.lang = 'en-US';
+            liveRecognition.maxAlternatives = 3;
+            liveRecognition.lang = sttLang;
 
             liveRecognition.onresult = (e) => {
                 const lastIdx = e.results.length - 1;
-                const transcript = e.results[lastIdx][0].transcript.trim();
-                if (isUltronSpeaking) {
+                const resultObj = e.results[lastIdx];
+                const picked = pickBestTranscript(resultObj);
+                const transcript = picked.text;
+                const sinceEnd = Date.now() - ultronSpeechEndedAt;
+
+                // During speaking or within 1000ms tail acoustic settle window: allow ONLY explicit barge-in
+                if (isUltronSpeaking || sinceEnd < 1000) {
+                    dirtyEchoUtterance = true;
                     const low = transcript.toLowerCase();
-                    if (low.includes("stop") || low.includes("quiet") || low.includes("shut up") || low.includes("wait")) {
-                        const audio = document.getElementById('ultron-audio');
-                        if (audio) { audio.pause(); audio.currentTime = 0; }
-                        isUltronSpeaking = false;
+                    if ((low.includes("ultron stop") || low === "stop" || low.includes("stop speaking") || low.includes("quiet") || low.includes("shut up")) && picked.confidence >= 0.55) {
+                        stopAllUltronAudio();
+                        dirtyEchoUtterance = false;
                         updateSphereState("listening");
                     }
                     return;
                 }
+
                 userVoiceEnergy = 0.85;
-                if (e.results[lastIdx].isFinal) {
-                    if (lastUltronReply && lastUltronReply.toLowerCase().includes(transcript.toLowerCase())) return;
+
+                if (resultObj.isFinal) {
+                    // Reject ambient noise / low-confidence fragments
+                    if (picked.confidence > 0 && picked.confidence < 0.35 && normalizeWords(transcript).length <= 2) {
+                        dirtyEchoUtterance = false;
+                        return;
+                    }
+
+                    // Strict echo filter against Ultron's own trailing voice
+                    if (isSelfEcho(transcript)) {
+                        console.log('[Echo Filtered]:', transcript);
+                        dirtyEchoUtterance = false;
+                        return;
+                    }
+
+                    dirtyEchoUtterance = false;
                     if (transcript.length > 1) {
                         document.getElementById('user-input').value = transcript;
                         sendMessage(null);
@@ -1313,12 +1506,18 @@
                 singleRecognition = new SpeechRec();
                 singleRecognition.continuous = false;
                 singleRecognition.interimResults = false;
-                singleRecognition.lang = 'en-US';
+                singleRecognition.maxAlternatives = 3;
+                singleRecognition.lang = sttLang;
                 const micBtn = document.getElementById('mic-btn');
                 singleRecognition.onstart = () => { micBtn.className = 'w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center animate-pulse'; };
-                singleRecognition.onresult = (e) => { document.getElementById('user-input').value = e.results[0][0].transcript; sendMessage(null); };
+                singleRecognition.onresult = (e) => {
+                    const picked = pickBestTranscript(e.results[0]);
+                    document.getElementById('user-input').value = picked.text;
+                    sendMessage(null);
+                };
                 singleRecognition.onend = () => { micBtn.className = 'w-10 h-10 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 border border-white/15 flex items-center justify-center text-slate-200'; };
             }
+            singleRecognition.lang = sttLang;
             try { singleRecognition.start(); } catch(e) {}
         }
 
@@ -1333,6 +1532,8 @@
                 link.href = `https://${window.location.hostname}:8443/`;
                 banner.classList.remove('hidden');
             }
+            const langSel = document.getElementById('stt-lang-select');
+            if (langSel) langSel.value = sttLang;
             initStarfield();
             initSphereVisualizer();
             updateLiveClockAndGreeting();

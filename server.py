@@ -89,12 +89,13 @@ def on_guardian_intervention(reason: str, text: str):
     })
 
 
-def on_speaker_audio(text: str, audio_bytes: bytes):
-    """Callback when ULTRON speaks aloud (for phone/browser audio)."""
-    b64_audio = base64.b64encode(audio_bytes).decode("utf-8")
+def on_speaker_audio(text: str, audio_bytes: bytes, mime_type: str = "audio/mp3"):
+    """Callback when ULTRON speaks aloud (streams sentence chunks for zero-lag playback)."""
+    b64_audio = base64.b64encode(audio_bytes).decode("utf-8") if audio_bytes else ""
     threadsafe_broadcast({
         "type": "audio_playback",
         "text": text,
+        "mime_type": mime_type,
         "audio_base64": b64_audio
     })
 
@@ -275,8 +276,15 @@ class ChatRequest(BaseModel):
     message: str
 
 
+@app.post("/api/voice/interrupt")
+async def interrupt_voice_endpoint():
+    speaker.interrupt()
+    return {"status": "interrupted"}
+
+
 @app.post("/api/chat")
 async def chat_endpoint(req: ChatRequest):
+    speaker.interrupt()
     context_engine.record_user_message(req.message)
     v_state = vision.get_state()
     a_state = activity.get_state()

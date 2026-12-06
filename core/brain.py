@@ -19,6 +19,7 @@ from system.task_executor import TaskExecutor
 from system.scheduler import TaskScheduler, parse_duration_seconds
 from study.resources import StudyResourceFetcher
 from study.study_engine import StudyEngine
+from study.math_solver import SymPyMathSolver
 
 
 SYSTEM_PERSONA = f"""You are ULTRON, a personal AI companion, study mentor, trusted friend, and active system operator for {USER_NAME}.
@@ -46,6 +47,7 @@ class UltronBrain:
         self.mode_manager = mode_manager or ModeManager(self.db, self.learner)
         self.resources = StudyResourceFetcher()
         self.study_engine = StudyEngine(self.db, self.resources)
+        self.math_solver = SymPyMathSolver()
         self.vision_detector = None
         self.api_key = GEMINI_API_KEY
         self.model = GEMINI_MODEL
@@ -65,6 +67,20 @@ class UltronBrain:
     def set_vision_detector(self, detector):
         self.vision_detector = detector
 
+    def _normalize_stt(self, text: str) -> str:
+        """Cleans common browser speech-recognition mishearings."""
+        t = text.lower().strip()
+        replacements = [
+            (r"\b(?:steady|studdy)\s+(?:mode|mood)\b", "study mode"),
+            (r"\bstudy\s+mood\b", "study mode"),
+            (r"\bcount\s+down\b", "countdown"),
+            (r"\b(?:altron|altrom|old\s+ron|altran|electron)\b", "ultron"),
+            (r"\boutside\s+time\s+her\b", "outside timer"),
+        ]
+        for pat, rep in replacements:
+            t = re.sub(pat, rep, t)
+        return t
+
     def generate_chat_response(
         self,
         user_message: str,
@@ -72,7 +88,7 @@ class UltronBrain:
         activity_state: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """Generates conversational response and executes desktop actions & web searches."""
-        lowered = user_message.lower().strip()
+        lowered = self._normalize_stt(user_message)
         action_data = None
 
         # 0. ADAPTIVE FEEDBACK: Check if user is responding to a recent proactive interaction
@@ -129,8 +145,8 @@ class UltronBrain:
             if not re.search(r"\b(?:open|close|play|timer|study\s+mode|coding\s+mode|break\s+mode|exit\s+study)\b", lowered):
                 eval_res = self.study_engine.evaluate_quiz_answer(user_message, llm_fn=self._call_gemini_or_ollama)
                 if eval_res.get("evaluated"):
-                    nxt = eval_res["next_review_days"]
-                    reply = f"{eval_res['feedback']} (SM-2 next review scheduled in {nxt} day{'s' if nxt != 1 else ''}.)"
+                    nxt_lbl = eval_res.get("next_review_label") or f"{eval_res['next_review_days']} days"
+                    reply = f"{eval_res['feedback']} (FSRS next review scheduled in {nxt_lbl}.)"
                     self._record_interaction(user_message, reply)
                     return {"reply": reply, "action": {"type": "study_quiz_result", "details": eval_res}, "emotion": "proud" if eval_res["correct"] else "encouraging"}
 
@@ -344,6 +360,59 @@ class UltronBrain:
             action_data = {"type": "study_analytics", "summary": summary, "insights": insights}
             self._record_interaction(user_message, reply)
             return {"reply": reply, "action": action_data, "emotion": "informative"}
+
+        # 5. Cornell Notes Generator & Viewer
+        cornell_m = re.search(r"\b(?:make|create|take|generate|write)\s+(?:a\s+)?cornell\s+notes?\s+(?:on|for|about)\s+(.+)", lowered)
+        if cornell_m:
+            topic = cornell_m.group(1).strip()
+            note = self.study_engine.generate_cornell_note(topic, llm_fn=self._call_gemini_or_ollama)
+            reply = (
+                f"Created **Cornell Notes** for **{note['topic']}**:\n\n"
+                f"**Cues:**\n{note['cues']}\n\n"
+                f"**Notes:**\n{note['notes']}\n\n"
+                f"**Summary:** {note['summary']}"
+            )
+            action_data = {"type": "cornell_note", "note": note}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "helpful"}
+
+        if re.search(r"\b(?:show|list|view|my)\s+cornell\s+notes?\b", lowered):
+            notes = self.db.get_cornell_notes(limit=5)
+            if not notes:
+                reply = f"No Cornell notes saved yet, {USER_NAME}. Say 'make cornell notes on Thermodynamics' to build one!"
+            else:
+                lines = [f"- **{n['topic']}**: {n['summary']}" for n in notes]
+                reply = "Here are your recent **Cornell Notes**:\n\n" + "\n".join(lines)
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": {"type": "cornell_list", "notes": notes}, "emotion": "informative"}
+
+        # 6. Exam / Assignment Countdown Tracker
+        exam_m = re.search(r"\b(?:add|set|schedule)\s+(?:an?\s+)?(?:exam|test|assignment|quiz)\s+(?:for\s+|on\s+)?(.+?)\s+in\s+(\d+(?:\.\d+)?)\s+days?\b", lowered)
+        if exam_m:
+            title = exam_m.group(1).strip().title()
+            days = float(exam_m.group(2))
+            dl = self.study_engine.add_exam_deadline(title=title, days_from_now=days)
+            reply = f"Added **{dl['title']}** to your countdown tracker in {dl['days_left']} days, {USER_NAME}."
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": {"type": "exam_deadline", "deadline": dl}, "emotion": "active"}
+
+        if any(w in lowered for w in ["my exams", "exam schedule", "upcoming exams", "study deadlines"]):
+            dls = self.study_engine.get_upcoming_deadlines()
+            if not dls:
+                reply = f"No upcoming exams scheduled, {USER_NAME}. Tell me 'add exam Physics in 5 days' anytime!"
+            else:
+                items = [f"**{d['title']}** ({d['days_left']} days left)" for d in dls]
+                reply = "Upcoming deadlines: " + ", ".join(items)
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": {"type": "exam_list", "deadlines": dls}, "emotion": "informative"}
+
+        # 7. SymPy Exact Symbolic Math & Calculus Step Solver
+        sym_res = self.math_solver.try_solve(user_message)
+        if sym_res and sym_res.get("success"):
+            reply = sym_res["reply"]
+            action_data = {"type": "sympy_math", "kind": sym_res["kind"], "latex": sym_res["latex"]}
+            self._record_interaction(user_message, reply)
+            return {"reply": reply, "action": action_data, "emotion": "analytical"}
 
         # ----------------------------------------------------
         # TASK SCHEDULER & EVENT-DRIVEN AUTOMATION INTENTS

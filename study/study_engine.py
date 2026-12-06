@@ -1,24 +1,24 @@
 """ULTRON Intelligent Study Engine.
 
-Implements:
-- Open-Source SuperMemo-2 (SM-2) Spaced Repetition Algorithm
-- Active Recall Flashcard Generation & Voice/Chat Quiz Loop
-- Chapter/Topic Mastery & Difficulty Identification
-- Revision Recommendations & Study Progress Analytics
+Integrates authentic open-source student study tools:
+1. FSRS v6 (Free Spaced Repetition Scheduler — open-spaced-repetition/fsrs)
+2. Cornell Note-Taking System (Cues • Structured Notes • Summary)
+3. Exam / Assignment Countdown Tracker
+4. Active Recall Flashcard Generation & Grading
+5. Topic Mastery & Study Analytics
 """
 
 import json
 import re
+import time
 from typing import Dict, Any, List, Optional, Callable
+import fsrs
 from memory.db import MemoryDB
 from study.resources import StudyResourceFetcher
 
 
 def calculate_sm2(quality: int, repetitions: int, previous_interval: int, previous_ease_factor: float) -> Dict[str, Any]:
-    """Open-source SM-2 Spaced Repetition interval calculation.
-
-    quality: 0-5 (0=blackout, 3=recalled with difficulty, 4=good, 5=perfect)
-    """
+    """Backward-compatible SM-2 fallback calculation."""
     q = max(0, min(5, int(quality)))
     if q >= 3:
         if repetitions == 0:
@@ -34,23 +34,21 @@ def calculate_sm2(quality: int, repetitions: int, previous_interval: int, previo
 
     ease_factor = previous_ease_factor + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))
     ease_factor = max(1.3, round(ease_factor, 2))
-
-    return {
-        "interval_days": interval,
-        "repetitions": repetitions,
-        "ease_factor": ease_factor,
-    }
+    return {"interval_days": interval, "repetitions": repetitions, "ease_factor": ease_factor}
 
 
 class StudyEngine:
     def __init__(self, db: MemoryDB, resource_fetcher: Optional[StudyResourceFetcher] = None):
         self.db = db
         self.resources = resource_fetcher or StudyResourceFetcher()
-        # Active quiz state if waiting for user's answer
+        self.fsrs_scheduler = fsrs.Scheduler()
         self.pending_quiz: Optional[Dict[str, Any]] = None
 
     def create_flashcard(self, topic: str, question: str, answer: str) -> int:
         card_id = self.db.add_flashcard(topic, question, answer)
+        # Initialize FSRS card state
+        f_card = fsrs.Card()
+        self.db.update_flashcard_fsrs(card_id, f_card.due.timestamp(), f_card.to_json(), 0)
         self.db.upsert_study_topic(topic=topic, subject=topic)
         return card_id
 
@@ -60,7 +58,7 @@ class StudyEngine:
         llm_fn: Optional[Callable[[str], Optional[str]]] = None,
         count: int = 3
     ) -> List[Dict[str, Any]]:
-        """Generates concise Q&A flashcards using Wikipedia context + AI model (with deterministic fallback)."""
+        """Generates concise active-recall flashcards using Wikipedia context + AI model."""
         wiki = self.resources.fetch_wikipedia_summary(topic)
         wiki_ctx = wiki.get("extract", "") if wiki.get("success") else ""
 
@@ -87,7 +85,6 @@ class StudyEngine:
                     except Exception:
                         pass
 
-        # Fallback if offline or LLM parsing failed
         if not cards:
             if wiki_ctx:
                 q1 = f"What is the core definition or principle of {topic}?"
@@ -105,7 +102,6 @@ class StudyEngine:
         topic: Optional[str] = None,
         llm_fn: Optional[Callable[[str], Optional[str]]] = None
     ) -> Optional[Dict[str, Any]]:
-        """Selects a due flashcard (or creates one if topic given) and sets it as the active quiz."""
         due = self.db.get_due_flashcards(topic=topic, limit=1)
         if not due and topic:
             self.generate_flashcards_for_topic(topic, llm_fn=llm_fn, count=2)
@@ -120,9 +116,7 @@ class StudyEngine:
             "topic": card["topic"],
             "question": card["question"],
             "expected_answer": card["answer"],
-            "ease_factor": card["ease_factor"],
-            "interval_days": card["interval_days"],
-            "repetitions": card["repetitions"],
+            "fsrs_json": card.get("fsrs_json", ""),
         }
         return self.pending_quiz
 
@@ -137,7 +131,7 @@ class StudyEngine:
         user_answer: str,
         llm_fn: Optional[Callable[[str], Optional[str]]] = None
     ) -> Dict[str, Any]:
-        """Grades the user's quiz response, updates SM-2 spacing, and logs mastery."""
+        """Grades response and schedules next review using FSRS v6 memory stability."""
         if not self.pending_quiz:
             return {"evaluated": False}
 
@@ -146,16 +140,14 @@ class StudyEngine:
 
         quality = 3
         feedback = ""
-        is_correct = True
-
         if llm_fn:
             grade_prompt = (
-                f"You are evaluating a student's spoken/written answer to a study flashcard.\n"
+                f"Evaluate the student's answer to this study flashcard:\n"
                 f"Topic: {quiz['topic']}\n"
                 f"Question: {quiz['question']}\n"
                 f"Expected Answer: {quiz['expected_answer']}\n"
                 f"Student's Answer: {user_answer}\n\n"
-                "Return JSON only: {\"quality\": <integer 1 to 5 where >=3 is correct/mostly right, <3 is incorrect>, \"feedback\": \"<1-2 warm encouraging sentences explaining why and giving the exact key point>\"}"
+                "Return JSON only: {\"quality\": <integer 1=Again, 2=Hard, 3=Good, 4=Easy>, \"feedback\": \"<1-2 warm encouraging sentences>\"}"
             )
             raw = llm_fn(grade_prompt)
             if raw:
@@ -163,7 +155,7 @@ class StudyEngine:
                 if m:
                     try:
                         parsed = json.loads(m.group(0))
-                        quality = int(parsed.get("quality", 3))
+                        quality = max(1, min(4, int(parsed.get("quality", 3))))
                         feedback = str(parsed.get("feedback", "")).strip()
                     except Exception:
                         pass
@@ -173,26 +165,31 @@ class StudyEngine:
             ans_words = set(re.findall(r"[a-z]{4,}", user_answer.lower()))
             overlap = len(exp_words.intersection(ans_words))
             if overlap >= max(1, len(exp_words) // 4):
-                quality = 4
+                quality = 3
                 feedback = f"Nice work! Key point: {quiz['expected_answer']}"
             else:
-                quality = 2
+                quality = 1
                 feedback = f"Good try! Keep this in mind: {quiz['expected_answer']}"
 
         is_correct = quality >= 3
-        sm2 = calculate_sm2(
-            quality=quality,
-            repetitions=quiz["repetitions"],
-            previous_interval=quiz["interval_days"],
-            previous_ease_factor=quiz["ease_factor"],
-        )
-        self.db.update_flashcard_sm2(
-            card_id=quiz["card_id"],
-            ease_factor=sm2["ease_factor"],
-            interval_days=sm2["interval_days"],
-            repetitions=sm2["repetitions"],
-            quality=quality,
-        )
+        rating_map = {
+            1: fsrs.Rating.Again,
+            2: fsrs.Rating.Hard,
+            3: fsrs.Rating.Good,
+            4: fsrs.Rating.Easy,
+        }
+        try:
+            f_card = fsrs.Card.from_json(quiz["fsrs_json"]) if quiz.get("fsrs_json") else fsrs.Card()
+        except Exception:
+            f_card = fsrs.Card()
+
+        updated_card, _ = self.fsrs_scheduler.review_card(f_card, rating_map.get(quality, fsrs.Rating.Good))
+        next_ts = updated_card.due.timestamp()
+        delta_hours = max(0.1, (next_ts - time.time()) / 3600.0)
+        next_days = round(delta_hours / 24.0, 1) if delta_hours >= 24 else 0
+        next_label = f"{int(round(next_days))} day(s)" if next_days >= 1 else f"{max(1, int(round(delta_hours * 60)))} min(s)"
+
+        self.db.update_flashcard_fsrs(quiz["card_id"], next_ts, updated_card.to_json(), quality)
         self.db.upsert_study_topic(topic=quiz["topic"], correct=is_correct)
 
         return {
@@ -200,15 +197,69 @@ class StudyEngine:
             "topic": quiz["topic"],
             "correct": is_correct,
             "quality": quality,
-            "next_review_days": sm2["interval_days"],
+            "next_review_days": next_days,
+            "next_review_label": next_label,
             "feedback": feedback,
         }
 
+    # ==========================================================
+    # CORNELL NOTES & EXAM DEADLINES
+    # ==========================================================
+    def generate_cornell_note(
+        self,
+        topic: str,
+        raw_content: str = "",
+        llm_fn: Optional[Callable[[str], Optional[str]]] = None
+    ) -> Dict[str, Any]:
+        """Generates and saves structured Cornell Notes (Cues, Detailed Notes, Summary)."""
+        wiki = self.resources.fetch_wikipedia_summary(topic)
+        ref = raw_content.strip() or (wiki.get("extract", "") if wiki.get("success") else "")
+
+        cues = f"• Key principle of {topic}?\n• Core formula / rule?\n• Common pitfall?"
+        notes = ref[:500] if ref else f"Core study notes on {topic}."
+        summary = f"{topic}: Focus on fundamental definitions, formulas, and 2 solved examples."
+
+        if llm_fn:
+            prompt = (
+                f"Create concise Cornell Notes for a student on '{topic}'.\n"
+                f"{('Context: ' + ref[:800]) if ref else ''}\n"
+                "Return JSON only with keys 'cues' (3 bullet questions), 'notes' (3-4 crisp bullets with $...$ formulas if relevant), 'summary' (1-2 sentence takeaway)."
+            )
+            raw = llm_fn(prompt)
+            if raw:
+                m = re.search(r"\{[\s\S]*\}", raw)
+                if m:
+                    try:
+                        parsed = json.loads(m.group(0))
+                        cues = str(parsed.get("cues", cues))
+                        notes = str(parsed.get("notes", notes))
+                        summary = str(parsed.get("summary", summary))
+                    except Exception:
+                        pass
+
+        note_id = self.db.add_cornell_note(topic, cues, notes, summary)
+        return {"id": note_id, "topic": topic, "cues": cues, "notes": notes, "summary": summary}
+
+    def add_exam_deadline(self, title: str, days_from_now: float, subject: str = "") -> Dict[str, Any]:
+        due_ts = time.time() + (days_from_now * 86400.0)
+        did = self.db.add_study_deadline(title, subject or title, due_ts)
+        return {"id": did, "title": title, "days_left": round(days_from_now, 1), "due_timestamp": due_ts}
+
+    def get_upcoming_deadlines(self) -> List[Dict[str, Any]]:
+        now = time.time()
+        rows = self.db.get_study_deadlines()
+        out = []
+        for r in rows:
+            days = max(0.0, round((r["due_timestamp"] - now) / 86400.0, 1))
+            out.append({"id": r["id"], "title": r["title"], "subject": r["subject"], "days_left": days})
+        return out
+
     def get_study_summary(self) -> Dict[str, Any]:
-        """Returns comprehensive study analytics, weak topics, and revision backlog."""
         sessions = self.db.get_recent_study_sessions(limit=25)
         topics = self.db.get_study_topics()
         due_count = self.db.count_due_flashcards()
+        deadlines = self.get_upcoming_deadlines()
+        cornell = self.db.get_cornell_notes(limit=5)
 
         total_min = round(sum(s.get("actual_minutes", 0) for s in sessions), 1)
         avg_focus = round(
@@ -227,4 +278,6 @@ class StudyEngine:
             "due_flashcards": due_count,
             "tracked_topics": topics[:8],
             "difficult_topics": weak_topics[:5],
+            "upcoming_deadlines": deadlines[:4],
+            "cornell_notes_count": len(cornell),
         }
