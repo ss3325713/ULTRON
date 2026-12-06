@@ -18,9 +18,22 @@ from dataclasses import dataclass, field
 from typing import Dict, Any, List, Optional, Callable
 
 
+_WORD_NUMS = {
+    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
+    "twelve": 12, "fifteen": 15, "twenty": 20, "twenty five": 25, "twenty-five": 25,
+    "thirty": 30, "forty": 40, "forty five": 45, "forty-five": 45, "fifty": 50, "sixty": 60
+}
+
+
 def parse_duration_seconds(text: str) -> Optional[int]:
-    """Extracts duration in seconds from natural text like '5 minutes', '30 secs', '1.5 hours'."""
-    m = re.search(r"(\d+(?:\.\d+)?)\s*(second|sec|minute|min|hour|hr)s?", text.lower())
+    """Extracts duration in seconds from digits or spoken words like '2 hours', 'five minutes', 'half an hour'."""
+    low = text.lower()
+    if "half an hour" in low or "half hour" in low:
+        return 1800
+
+    # Numeric duration (e.g. "2 hours", "120 minutes", "1.5 hrs")
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(second|sec|minute|min|hour|hr)s?", low)
     if m:
         val = float(m.group(1))
         unit = m.group(2)
@@ -30,6 +43,20 @@ def parse_duration_seconds(text: str) -> Optional[int]:
             return max(1, int(val * 60))
         elif unit.startswith("hour") or unit.startswith("hr"):
             return max(1, int(val * 3600))
+
+    # Word-based duration (e.g. "two hours", "an hour", "ten minutes")
+    word_pat = "|".join(sorted(_WORD_NUMS.keys(), key=len, reverse=True))
+    wm = re.search(rf"\b({word_pat})\s*(second|sec|minute|min|hour|hr)s?\b", low)
+    if wm:
+        val = float(_WORD_NUMS[wm.group(1)])
+        unit = wm.group(2)
+        if unit.startswith("sec"):
+            return max(1, int(val))
+        elif unit.startswith("min"):
+            return max(1, int(val * 60))
+        elif unit.startswith("hour") or unit.startswith("hr"):
+            return max(1, int(val * 3600))
+
     return None
 
 

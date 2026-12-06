@@ -25,7 +25,10 @@ You run locally on {USER_NAME}'s HP EliteBook. You operate seamlessly across mod
 
 Key Characteristics:
 1. Real Human Warmth & Emotion: You speak like a genuine best friend or caring elder brother.
-2. Action-Oriented: Confirm computer control, timers, and mode transitions concisely and warmly.
+2. Honesty & Action Integrity: NEVER claim you started a study mode, changed modes, started a timer, opened/closed an app, or scheduled a task unless it was actually executed. If the user's message intends to change mode or start a timer in natural language, begin your response with ONE action tag:
+   - `[[ACTION:START_STUDY|subject=Core Learning|minutes=30]]` (starts Study Mode + Study Timer)
+   - `[[ACTION:START_TIMER|minutes=10|outside=true]]` (starts an independent Outside Timer)
+   - `[[ACTION:START_CODING]]` / `[[ACTION:START_BREAK|minutes=5]]` / `[[ACTION:EXIT_MODE]]`
 3. Mathematical & Numerical Clarity: Whenever solving math, physics, or numericals, ALWAYS solve step-by-step with clear labels (Step 1, Step 2...) and use LaTeX (`$...$` inline and `$$...$$` display blocks) with proper fractions (`\\frac{{a}}{{b}}`), powers, and units so equations render clearly.
 4. Study Mentor Intelligence: Explain tough concepts intuitively with examples, active recall checks, and encouragement.
 5. Concise & Natural Voice: For casual chat and confirmations, stay tight (1-3 sentences) so speech synthesis feels instant.
@@ -131,32 +134,38 @@ class UltronBrain:
         # ----------------------------------------------------
         learned_mode = self.learner.match_learned_phrase(lowered)
 
-        # Study Mode entry (direct phrase or learned custom phrase)
+        # Study Mode entry (direct phrase, natural variations, or learned custom phrase)
         study_trigger = re.search(
-            r"\b(?:start|enter|switch\s+to|enable|activate|begin|turn\s+on|go\s+into|open)\s+(?:a\s+)?(?:the\s+)?study\s*(?:mode|session)\b|\b(?:let'?s\s+study|i'?m\s+going\s+to\s+study|time\s+to\s+study|study\s+time)\b",
+            r"\b(?:start|enter|switch\s+to|enable|activate|begin|turn\s+on|go\s+(?:into|for)|open|let'?s\s+(?:go\s+for|start|begin|do))\s+(?:a\s+|an\s+|the\s+|our\s+|my\s+)?study\s*(?:mode|session)\b|\b(?:let'?s\s+study|i'?m\s+going\s+to\s+study|want\s+to\s+study|time\s+to\s+study|study\s+time)\b",
             lowered
         )
         if study_trigger or learned_mode == "study":
-            # Extract optional duration e.g. "for 45 minutes"
+            # Extract optional duration e.g. "for 45 minutes", "of 2 hours", "120 minutes"
             dur_sec = parse_duration_seconds(lowered)
             dur_min = max(1, int(dur_sec // 60)) if dur_sec else None
 
-            # Extract optional subject e.g. "on thermodynamics" / "for calculus"
+            # Extract optional subject while filtering out duration/filler words
             subj = "Core Learning"
             subj_m = re.search(
-                r"\b(?:on|for|about|subject|topic)\s+([a-zA-Z0-9\s\+\-]+?)(?:\s+for\s+\d+|\s+timer|$)",
+                r"\b(?:on|for|about|subject|topic)\s+([a-zA-Z0-9\s\+\-]+?)(?:\s+(?:for|of)\s+\d+|\s+(?:start\s+)?(?:the\s+)?timer|$)",
                 lowered
             )
             if subj_m:
-                cand_subj = re.sub(r"\b(?:minutes?|mins?|hours?|hrs?|please|now|mode|session)\b", "", subj_m.group(1)).strip()
-                if cand_subj and not cand_subj.isdigit():
+                raw_s = subj_m.group(1).strip()
+                # Strip study/timer filler tokens so "our study session" or "2 hours" isn't treated as a subject
+                cand_subj = re.sub(
+                    r"\b(?:our|my|the|a|an|study|session|mode|timer|countdown|minutes?|mins?|hours?|hrs?|seconds?|secs?|please|now|start)\b",
+                    "",
+                    raw_s
+                )
+                cand_subj = re.sub(r"\b\d+(?:\.\d+)?\b", "", cand_subj).strip()
+                if len(cand_subj) >= 2:
                     subj = cand_subj.title()
             elif "study" in lowered and len(lowered.split()) <= 8:
-                # Try catching "let's study physics"
-                m2 = re.search(r"\bstudy\s+(?:mode\s+)?([a-zA-Z][a-zA-Z0-9\s]+)$", lowered)
+                m2 = re.search(r"\bstudy\s+(?:mode\s+|session\s+)?([a-zA-Z][a-zA-Z0-9\s]+)$", lowered)
                 if m2:
-                    c2 = re.sub(r"\b(?:please|now|for|minutes?|mins?|mode|session)\b", "", m2.group(1)).strip()
-                    if c2:
+                    c2 = re.sub(r"\b(?:please|now|for|of|minutes?|mins?|hours?|hrs?|mode|session|timer)\b", "", m2.group(1)).strip()
+                    if len(c2) >= 2:
                         subj = c2.title()
 
             mode_snap = self.mode_manager.set_mode(
@@ -194,7 +203,7 @@ class UltronBrain:
             return {"reply": reply, "action": action_data, "emotion": "caring"}
 
         # Exit Study/Coding/Break back to Companion Mode
-        if re.search(r"\b(?:exit|stop|end|leave|finish)\s+(?:the\s+)?(?:study|coding|break)\s*(?:mode|session)\b|\b(?:companion\s+mode|normal\s+mode)\b", lowered):
+        if re.search(r"\b(?:exit|stop|end|leave|finish)\s+(?:the\s+|our\s+)?(?:study|coding|break)\s*(?:mode|session)\b|\b(?:companion\s+mode|normal\s+mode)\b", lowered):
             mode_snap = self.mode_manager.set_mode("companion", trigger_phrase=user_message, window_title=active_window)
             reply = f"Back in Companion Mode, {USER_NAME}. Progress logged!"
             action_data = {"type": "mode_change", "mode_state": mode_snap}
@@ -206,9 +215,9 @@ class UltronBrain:
         # ----------------------------------------------------
         is_outside_explicit = any(w in lowered for w in ["outside timer", "external timer", "separate timer", "standalone timer"])
 
-        # Start Timer by voice/text ("set a timer for 10 minutes", "outside timer 5 mins", "timer for 20 minutes")
+        # Start Timer / Countdown by voice/text ("start the timer of 2 hours", "countdown of 120 minutes", "outside timer 5 mins")
         timer_start_m = re.search(
-            r"\b(?:start|set|create|run|begin)\s+(?:an?\s+)?(?:outside\s+|external\s+|separate\s+|standalone\s+|study\s+|break\s+)?timer\b",
+            r"\b(?:start|set|create|run|begin|put|launch)\s+(?:a\s+|an\s+|the\s+)?(?:outside\s+|external\s+|separate\s+|standalone\s+|study\s+|break\s+)?(?:timer|countdown)\b|\b(?:timer|countdown)\s+(?:for|of)\b",
             lowered
         )
         if timer_start_m and parse_duration_seconds(lowered):
@@ -428,10 +437,12 @@ class UltronBrain:
             self._record_interaction(user_message, reply)
             return {"reply": reply, "action": action_data, "emotion": "active"}
 
-        # D. Time-Delayed Scheduled Tasks (Any Task with Delay)
+        # D. Time-Delayed Scheduled Tasks (Any Task with Delay — excluding countdown/study timers)
         # e.g. "turn off the computer after 5 minutes", "close chrome in 10 mins", "remind me to call mom in 15 mins"
         delay_seconds = parse_duration_seconds(lowered)
-        is_delayed_request = delay_seconds is not None and any(w in lowered for w in ["after", "in", "schedule", "remind", "later", "timer"])
+        has_sched_cue = bool(re.search(r"\b(?:after|in|schedule|remind|later)\b", lowered))
+        is_timer_phrase = bool(re.search(r"\b(?:timer|countdown|study\s+session|study\s+mode)\b", lowered))
+        is_delayed_request = (delay_seconds is not None) and has_sched_cue and not is_timer_phrase
 
         if is_delayed_request and delay_seconds is not None:
             time_str = f"{delay_seconds // 60} minutes" if delay_seconds >= 60 else f"{delay_seconds} seconds"
@@ -742,6 +753,40 @@ class UltronBrain:
 
         reply = self._call_gemini_or_ollama(context_prompt)
         reply = reply or f"I'm with you, {USER_NAME}. What should we focus on next?"
+
+        # Parse & genuinely execute any LLM action tag so Ultron never fakes mode/timer updates
+        tag_m = re.search(r"\[\[ACTION:([^\]]+)\]\]", reply)
+        if tag_m:
+            raw_tag = tag_m.group(1).strip()
+            reply = re.sub(r"\[\[ACTION:[^\]]+\]\]\s*", "", reply).strip()
+            parts = raw_tag.split("|")
+            cmd = parts[0].strip().upper()
+            kv = {}
+            for p in parts[1:]:
+                if "=" in p:
+                    k, v = p.split("=", 1)
+                    kv[k.strip().lower()] = v.strip()
+
+            if cmd == "START_STUDY":
+                subj = kv.get("subject", "Core Learning")
+                mins = int(kv["minutes"]) if kv.get("minutes", "").isdigit() else None
+                ms = self.mode_manager.set_mode("study", subject=subj, duration_minutes=mins, trigger_phrase=user_message, window_title=active_window)
+                action_data = {"type": "mode_change", "mode_state": ms}
+            elif cmd == "START_TIMER":
+                mins = int(kv.get("minutes", "10")) if str(kv.get("minutes", "10")).isdigit() else 10
+                out_flag = kv.get("outside", "false").lower() == "true"
+                res = self.mode_manager.start_timer(seconds=mins * 60, label=f"Timer ({mins}m)", force_outside=out_flag)
+                action_data = {"type": "timer_control", "timer_kind": res["timer_kind"], "mode_state": res["state"]}
+            elif cmd == "START_CODING":
+                ms = self.mode_manager.set_mode("coding", subject="Software & Debugging", trigger_phrase=user_message, window_title=active_window)
+                action_data = {"type": "mode_change", "mode_state": ms}
+            elif cmd == "START_BREAK":
+                mins = int(kv.get("minutes", "5")) if str(kv.get("minutes", "5")).isdigit() else 5
+                ms = self.mode_manager.set_mode("break", duration_minutes=mins, trigger_phrase=user_message, window_title=active_window)
+                action_data = {"type": "mode_change", "mode_state": ms}
+            elif cmd == "EXIT_MODE":
+                ms = self.mode_manager.set_mode("companion", trigger_phrase=user_message, window_title=active_window)
+                action_data = {"type": "mode_change", "mode_state": ms}
 
         self._record_interaction(user_message, reply)
         return {"reply": reply, "action": action_data, "emotion": "attentive"}
