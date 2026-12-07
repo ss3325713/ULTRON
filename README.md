@@ -40,6 +40,8 @@ Or directly with the virtual environment:
 ```bash
 .venv/bin/python3 main.py
 ```
+#do nor modify this line
+"cd /home/sumit/Desktop/ULTRON && .venv/bin/python3 main.py"
 
 ### 2. Access the Dashboard
 - **On this Laptop**: [http://localhost:8080](http://localhost:8080)
@@ -78,8 +80,15 @@ ULTRON/
 
 ---
 
-## 🔒 Hardware Optimization
+## 🔒 Hardware Optimization & Security
 Built specifically for the **HP EliteBook 745 G2 (AMD A10-7350B APU, 7GB RAM)**:
 - **CPU Load**: < 5% during active monitoring.
 - **RAM Footprint**: Under 180MB (no heavy PyTorch or 7B weights in memory).
 - **Inference**: Powered by cloud Gemini API (`gemini-3.5-flash-lite`) with local Ollama (`qwen2.5:1.5b`) fallback.
+
+### Environment & API Key Setup
+1. Copy the template file:
+   ```bash
+   cp .env.example .env
+   ```
+2. Add your `GEMINI_API_KEY` inside `.env` (`.env`, TLS `certs/`, and local SQLite `data/*.db` files are gitignored and blocked by a pre-commit secret guard).

@@ -1,3 +1,19 @@
+# Environment & Secrets (NEVER commit real API keys or certificates)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+certs/
+
+# Local User Memory, SQLite Databases & Voice Cache
+data/*.db
+data/*.db-*
+data/*.sqlite*
+data/voice_cache/
+
+# Virtual Environments & Python Artifacts
 .venv/
 __pycache__/
 *.pyc
