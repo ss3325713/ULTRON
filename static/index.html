@@ -4,12 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ULTRON | Think • Learn • Grow</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/static/vendor/tailwind-compiled.css">
+    <link rel="stylesheet" href="/static/vendor/fa/css/all.min.css">
     <!-- KaTeX for step-by-step math & numerical fractions -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+    <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
+    <script defer src="/static/vendor/katex/katex.min.js"></script>
+    <script defer src="/static/vendor/katex/auto-render.min.js"></script>
     <style>
         :root {
             --accent-rgb: 96, 165, 250;
@@ -83,6 +83,10 @@
             50% { transform: translateY(-5px); }
         }
         .sphere-float { animation: floatSoft 4.2s ease-in-out infinite; }
+        @media (prefers-reduced-motion: reduce) {
+            .sphere-float, .animate-pulse, .animate-bounce, .animate-ping { animation: none !important; }
+            * { transition-duration: 0.01ms !important; }
+        }
 
         ::-webkit-scrollbar { width: 5px; }
         ::-webkit-scrollbar-track { background: transparent; }
@@ -98,7 +102,7 @@
     <canvas id="starfield-canvas" class="fixed inset-0 pointer-events-none z-0 opacity-85"></canvas>
 
     <!-- Subtle Corner Sakura Silhouette & Glowing Horizon SVG -->
-    <svg class="fixed top-0 right-0 w-72 h-56 pointer-events-none z-0 opacity-25" viewBox="0 0 300 220" fill="none">
+    <svg aria-hidden="true" class="fixed top-0 right-0 w-72 h-56 pointer-events-none z-0 opacity-25" viewBox="0 0 300 220" fill="none">
         <path d="M300 0 C250 35 215 62 150 84 M225 48 C195 25 182 14 162 4 M192 68 C170 86 152 94 128 96" stroke="#a5b4fc" stroke-width="2.5" stroke-linecap="round"/>
         <circle cx="152" cy="84" r="5" fill="#f9a8d4"/><circle cx="164" cy="4" r="4" fill="#fbcfe8"/>
         <circle cx="188" cy="36" r="4.5" fill="#f9a8d4"/><circle cx="130" cy="96" r="4" fill="#fbcfe8"/>
@@ -134,12 +138,12 @@
 
         <!-- Compact Right Controls -->
         <div class="flex items-center gap-2 relative">
-            <button id="toggle-camera-btn" onclick="toggleCamera()" class="glass-pill px-3 py-1.5 text-xs font-medium rounded-full hover:border-cyan-400/50 transition flex items-center gap-1.5 text-slate-200" title="Turn On/Off Live Camera">
-                <i class="fa-solid fa-video text-cyan-300"></i> <span class="hidden sm:inline">Live Camera</span>
+            <button id="toggle-camera-btn" type="button" onclick="toggleCamera()" aria-label="Toggle live camera" class="glass-pill px-3 py-1.5 text-xs font-medium rounded-full hover:border-cyan-400/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 transition flex items-center gap-1.5 text-slate-200" title="Turn On/Off Live Camera">
+                <i class="fa-solid fa-video text-cyan-300" aria-hidden="true"></i> <span class="hidden sm:inline">Live Camera</span>
             </button>
 
-            <button onclick="toggleSettingsPopover()" class="glass-pill w-8 h-8 rounded-full hover:border-cyan-400/50 transition flex items-center justify-center text-slate-200" title="Voice & Audio Settings">
-                <i class="fa-solid fa-sliders text-xs"></i>
+            <button id="settings-toggle-btn" type="button" onclick="toggleSettingsPopover()" aria-label="Voice and audio settings" aria-expanded="false" class="glass-pill w-8 h-8 rounded-full hover:border-cyan-400/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 transition flex items-center justify-center text-slate-200" title="Voice & Audio Settings">
+                <i class="fa-solid fa-sliders text-xs" aria-hidden="true"></i>
             </button>
 
             <span id="socket-status" class="glass-pill inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium text-emerald-300">
@@ -152,14 +156,14 @@
             </div>
 
             <!-- Compact Voice & Audio Popover (hidden by default to keep UI super clean) -->
-            <div id="settings-popover" class="hidden absolute right-0 top-11 w-64 glass-card rounded-2xl p-3.5 z-50 space-y-2.5 text-xs">
+            <div id="settings-popover" role="dialog" aria-label="Voice and audio settings" class="hidden absolute right-0 top-11 w-64 glass-card rounded-2xl p-3.5 z-50 space-y-2.5 text-xs">
                 <div class="flex items-center justify-between border-b border-white/10 pb-1.5">
-                    <span class="font-semibold text-slate-200"><i class="fa-solid fa-volume-high text-cyan-300 mr-1.5"></i>Voice & Audio</span>
-                    <button onclick="toggleSettingsPopover()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+                    <span class="font-semibold text-slate-200"><i class="fa-solid fa-volume-high text-cyan-300 mr-1.5" aria-hidden="true"></i>Voice & Audio</span>
+                    <button type="button" onclick="toggleSettingsPopover()" aria-label="Close voice and audio settings" class="text-slate-400 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                 </div>
                 <div>
-                    <label class="block text-[10px] text-slate-400 mb-1">Voice Model</label>
-                    <select id="voice-select" onchange="changeVoice(this.value)" class="w-full bg-slate-950/80 border border-white/15 rounded-lg px-2 py-1.5 text-slate-200 focus:outline-none">
+                    <label for="voice-select" class="block text-[10px] text-slate-400 mb-1">Voice Model</label>
+                    <select id="voice-select" onchange="changeVoice(this.value)" class="w-full bg-slate-950/80 border border-white/15 rounded-lg px-2 py-1.5 text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
                         <option value="en-US-BrianMultilingualNeural">Brian (Warm Neural • Streamed)</option>
                         <option value="en-IN-PrabhatNeural">Prabhat (Indian Neural Male)</option>
                         <option value="en-US-ChristopherNeural">Christopher (Engaging Neural)</option>
@@ -169,16 +173,16 @@
                     </select>
                 </div>
                 <div>
-                    <label class="block text-[10px] text-slate-400 mb-1">Mic Recognition Accent</label>
-                    <select id="stt-lang-select" onchange="changeSttLang(this.value)" class="w-full bg-slate-950/80 border border-white/15 rounded-lg px-2 py-1.5 text-slate-200 focus:outline-none">
+                    <label for="stt-lang-select" class="block text-[10px] text-slate-400 mb-1">Mic Recognition Accent</label>
+                    <select id="stt-lang-select" onchange="changeSttLang(this.value)" class="w-full bg-slate-950/80 border border-white/15 rounded-lg px-2 py-1.5 text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
                         <option value="en-IN" selected>English (India — High Accuracy)</option>
                         <option value="en-US">English (US)</option>
                         <option value="en-GB">English (UK)</option>
                     </select>
                 </div>
                 <div>
-                    <label class="block text-[10px] text-slate-400 mb-1">Audio Output</label>
-                    <select id="audio-dest-select" onchange="changeAudioTarget(this.value)" class="w-full bg-slate-950/80 border border-white/15 rounded-lg px-2 py-1.5 text-slate-200 focus:outline-none">
+                    <label for="audio-dest-select" class="block text-[10px] text-slate-400 mb-1">Audio Output</label>
+                    <select id="audio-dest-select" onchange="changeAudioTarget(this.value)" class="w-full bg-slate-950/80 border border-white/15 rounded-lg px-2 py-1.5 text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
                         <option value="browser" selected>Browser Audio (No Echo)</option>
                         <option value="laptop">Laptop Speakers</option>
                         <option value="both">Both (Browser & Laptop)</option>
@@ -214,9 +218,9 @@
             <div class="glass-card glass-card-accent rounded-3xl px-5 py-4 flex flex-col md:flex-row items-center justify-between gap-4 relative overflow-hidden">
                 <!-- Greeting & Motivational Quote -->
                 <div class="space-y-2 text-center md:text-left z-10 flex-1">
-                    <h2 id="greeting-title" class="text-2xl md:text-3xl font-extrabold tracking-tight text-white">
+                    <h1 id="greeting-title" class="text-2xl md:text-3xl font-extrabold tracking-tight text-white">
                         Good Evening, <span class="bg-gradient-to-r from-cyan-300 via-blue-300 to-purple-300 bg-clip-text text-transparent">Sumit!</span>
-                    </h2>
+                    </h1>
                     <div class="h-0.5 w-32 mx-auto md:mx-0 rounded-full bg-gradient-to-r from-cyan-400 via-purple-400 to-transparent opacity-80"></div>
                     <p id="greeting-sub" class="text-xs md:text-sm text-indigo-100/80 max-w-md leading-relaxed">
                         Keep going... Your dreams are closer than you think. ✨
@@ -258,11 +262,11 @@
                         How can I help you today? 😊
                     </div>
 
-                    <!-- Interactive Sphere Canvas (Click to Toggle Live Hands-Free Voice) -->
-                    <div onclick="toggleLiveSphereFromOrb()" class="relative cursor-pointer sphere-float group" title="Tap Sphere to Start / Stop Live Voice Call">
-                        <canvas id="sphere-canvas" width="166" height="148" class="block"></canvas>
+                    <!-- Interactive Sphere Canvas (Button for Keyboard & Screen Reader Access) -->
+                    <button type="button" id="orb-voice-btn" onclick="toggleLiveSphereFromOrb()" aria-label="Start or stop live hands-free voice call" aria-pressed="false" class="relative cursor-pointer sphere-float group bg-transparent border-0 p-0 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400" title="Tap Sphere to Start / Stop Live Voice Call">
+                        <canvas id="sphere-canvas" width="166" height="148" class="block" aria-hidden="true"></canvas>
                         <div id="sphere-glow-ring" class="absolute inset-4 rounded-full bg-cyan-500/25 blur-2xl pointer-events-none transition-all duration-300"></div>
-                    </div>
+                    </button>
 
                     <div class="flex items-center gap-2 -mt-1 text-[10px]">
                         <span id="sphere-status-dot" class="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
@@ -283,7 +287,7 @@
                         <span id="audio-indicator" class="hidden text-cyan-300 items-center gap-1.5 font-medium">
                             <i class="fa-solid fa-volume-high animate-bounce"></i> Speaking...
                         </span>
-                        <button onclick="clearChat()" class="hover:text-white transition" title="Clear Chat"><i class="fa-solid fa-trash-can"></i></button>
+                        <button type="button" onclick="clearChat()" aria-label="Clear chat history" class="hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded transition" title="Clear Chat"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
                     </div>
                 </div>
 
@@ -313,37 +317,48 @@
                                 <div class="text-[10px] text-slate-400">Add a question or press Send to analyze</div>
                             </div>
                         </div>
-                        <button type="button" onclick="clearPendingImage()" class="w-6 h-6 rounded-lg bg-white/10 hover:bg-rose-500/40 text-slate-300 flex items-center justify-center ml-2 shrink-0" title="Remove Image">
-                            <i class="fa-solid fa-xmark"></i>
+                        <button type="button" onclick="clearPendingImage()" aria-label="Remove attached image" class="w-6 h-6 rounded-lg bg-white/10 hover:bg-rose-500/40 text-slate-300 flex items-center justify-center ml-2 shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400" title="Remove Image">
+                            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                         </button>
                     </div>
 
-                    <div id="text-input-bar" class="flex items-center gap-2">
-                        <button type="button" id="upload-img-btn" onclick="document.getElementById('image-upload-input').click()" class="w-10 h-10 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 border border-white/15 flex items-center justify-center text-cyan-300 hover:text-cyan-200 transition shrink-0" title="Upload Image for Study or Analysis">
-                            <i class="fa-solid fa-image"></i>
+                    <!-- Non-blocking Voice Error / Mic Permission Banner (hidden unless mic fails) -->
+                    <div id="voice-error-banner" role="alert" class="hidden flex items-center justify-between gap-2 px-3 py-1.5 rounded-2xl bg-rose-500/25 border border-rose-400/60 text-xs text-rose-300">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <i class="fa-solid fa-microphone-slash text-rose-300 shrink-0" aria-hidden="true"></i>
+                            <span id="voice-error-text" class="truncate">Microphone unavailable.</span>
+                        </div>
+                        <button type="button" onclick="clearVoiceNotice()" aria-label="Dismiss voice notice" class="text-slate-200 hover:text-white px-1 shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded" title="Dismiss voice notice">
+                            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                        </button>
+                    </div>
+
+                    <div id="text-input-bar" class="flex items-center gap-1.5 sm:gap-2 w-full min-w-0">
+                        <button type="button" id="upload-img-btn" onclick="document.getElementById('image-upload-input').click()" aria-label="Upload image for study or analysis" class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 border border-white/15 flex items-center justify-center text-cyan-300 hover:text-cyan-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 transition shrink-0" title="Upload Image for Study or Analysis">
+                            <i class="fa-solid fa-image" aria-hidden="true"></i>
                         </button>
 
-                        <input id="user-input" type="text" autocomplete="off"
+                        <input id="user-input" type="text" autocomplete="off" aria-label="Message Ultron"
                                onkeydown="if(event.key==='Enter') sendMessage(event)"
                                placeholder="Ask a doubt, upload a study image, say 'start study mode', or control your PC..."
-                               class="flex-1 bg-slate-900/70 border border-white/15 rounded-2xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-400 focus:outline-none focus:border-cyan-400/60 transition">
+                               class="flex-1 min-w-0 bg-slate-900/70 border border-white/15 rounded-2xl px-3 sm:px-4 py-2 sm:py-2.5 text-sm text-slate-100 placeholder-slate-400 focus:outline-none focus:border-cyan-400/60 focus-visible:ring-2 focus-visible:ring-cyan-400 transition">
 
-                        <button type="button" id="mic-btn" onclick="toggleVoiceInputOnce()" class="w-10 h-10 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 border border-white/15 flex items-center justify-center text-slate-200 transition shrink-0" title="Single Voice Input">
-                            <i class="fa-solid fa-microphone"></i>
+                        <button type="button" id="mic-btn" onclick="toggleVoiceInputOnce()" aria-label="Single voice input" class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 border border-white/15 flex items-center justify-center text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 transition shrink-0" title="Single Voice Input">
+                            <i class="fa-solid fa-microphone" aria-hidden="true"></i>
                         </button>
 
-                        <button type="button" id="send-btn" onclick="sendMessage(event)" class="w-10 h-10 rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white flex items-center justify-center transition shadow-lg shadow-blue-500/30 shrink-0" title="Send Message">
-                            <i class="fa-solid fa-paper-plane"></i>
+                        <button type="button" id="send-btn" onclick="sendMessage(event)" aria-label="Send message" class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 transition shadow-lg shadow-blue-500/30 shrink-0" title="Send Message">
+                            <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
                         </button>
 
-                        <button type="button" id="live-voice-btn" onclick="enterLiveSphereMode()" class="px-3.5 h-10 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 text-xs font-bold transition flex items-center gap-1.5 shadow-lg shadow-emerald-500/25 shrink-0" title="Enter Live Hands-Free Voice">
-                            <i class="fa-solid fa-headset text-sm"></i>
+                        <button type="button" id="live-voice-btn" onclick="enterLiveSphereMode()" aria-label="Enter live hands-free voice call" class="px-2.5 sm:px-3.5 h-9 sm:h-10 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 text-xs font-bold focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 transition flex items-center gap-1.5 shadow-lg shadow-emerald-500/25 shrink-0" title="Enter Live Hands-Free Voice">
+                            <i class="fa-solid fa-headset text-sm" aria-hidden="true"></i>
                             <span class="hidden sm:inline">Live Call</span>
                         </button>
                     </div>
 
                     <!-- Live Voice Control Strip (shown during active hands-free call) -->
-                    <div id="live-call-bar" class="hidden flex items-center justify-between px-2 py-1 text-xs">
+                    <div id="live-call-bar" class="hidden flex flex-wrap items-center justify-between gap-2 px-2 py-1 text-xs">
                         <div class="flex items-center gap-2 text-emerald-300 font-semibold">
                             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
                             <span>Hands-Free Live Voice Active &bull; Speak freely (say "stop" anytime to interrupt)</span>
@@ -371,7 +386,7 @@
                         <button onclick="analyzeLiveCameraFrame()" class="px-2.5 py-1 rounded-full bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/40 text-cyan-200 text-[11px] font-semibold transition flex items-center gap-1" title="Analyze Current Camera Frame">
                             <i class="fa-solid fa-wand-magic-sparkles"></i> Analyze
                         </button>
-                        <button onclick="toggleCamera()" class="text-slate-400 hover:text-white px-1" title="Turn Off Camera"><i class="fa-solid fa-xmark"></i></button>
+                        <button type="button" onclick="toggleCamera()" aria-label="Turn off live camera" class="text-slate-400 hover:text-white px-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded" title="Turn Off Camera"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                     </div>
                 </div>
                 <div class="relative aspect-video bg-black flex items-center justify-center">
@@ -397,15 +412,15 @@
                             <button id="focus-primary-btn" onclick="handleFocusPrimaryBtn()" class="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-500 hover:from-blue-500 hover:to-indigo-400 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow-md shadow-blue-500/25">
                                 <i class="fa-solid fa-play text-[10px]"></i> Start
                             </button>
-                            <button id="focus-stop-btn" onclick="controlTimerApi('stop', 'study')" class="hidden px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-rose-500/30 border border-white/15 text-slate-200 text-xs transition" title="Finish Session">
-                                <i class="fa-solid fa-stop text-[10px]"></i>
+                            <button id="focus-stop-btn" type="button" onclick="controlTimerApi('stop', 'study')" aria-label="Finish study session" class="hidden px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-rose-500/30 border border-white/15 text-slate-200 text-xs focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 transition" title="Finish Session">
+                                <i class="fa-solid fa-stop text-[10px]" aria-hidden="true"></i>
                             </button>
                         </div>
                     </div>
 
                     <!-- Circular SVG Ring wrapping Glowing Sprout -->
-                    <div class="relative w-20 h-20 flex items-center justify-center shrink-0">
-                        <svg class="w-20 h-20 -rotate-90" viewBox="0 0 80 80">
+                    <div class="relative w-20 h-20 flex items-center justify-center shrink-0" aria-hidden="true">
+                        <svg aria-hidden="true" class="w-20 h-20 -rotate-90" viewBox="0 0 80 80">
                             <circle cx="40" cy="40" r="33" stroke="rgba(255,255,255,0.12)" stroke-width="6" fill="none"/>
                             <circle id="focus-ring-arc" cx="40" cy="40" r="33" stroke="#34d399" stroke-width="6" stroke-linecap="round" fill="none"
                                     stroke-dasharray="207.35" stroke-dashoffset="0" class="transition-all duration-500"/>
@@ -424,11 +439,11 @@
                     </div>
                     <div class="flex items-center gap-2">
                         <span id="outside-timer-clock" class="font-mono font-bold text-amber-300">05:00</span>
-                        <button id="outside-pause-btn" onclick="toggleTimerPause('outside')" class="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-[10px]">
-                            <i class="fa-solid fa-pause"></i>
+                        <button id="outside-pause-btn" type="button" onclick="toggleTimerPause('outside')" aria-label="Pause or resume outside timer" title="Pause or Resume Timer" class="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center text-[10px] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
+                            <i class="fa-solid fa-pause" aria-hidden="true"></i>
                         </button>
-                        <button onclick="controlTimerApi('stop', 'outside')" class="w-6 h-6 rounded-lg bg-white/10 hover:bg-rose-500/40 flex items-center justify-center text-[10px]">
-                            <i class="fa-solid fa-xmark"></i>
+                        <button type="button" onclick="controlTimerApi('stop', 'outside')" aria-label="Cancel outside timer" title="Cancel Timer" class="w-6 h-6 rounded-lg bg-white/10 hover:bg-rose-500/40 flex items-center justify-center text-[10px] focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
+                            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
                         </button>
                     </div>
                 </div>
@@ -445,7 +460,7 @@
 
                 <div class="flex items-center gap-4">
                     <div class="relative w-16 h-16 flex items-center justify-center shrink-0">
-                        <svg class="w-16 h-16 -rotate-90" viewBox="0 0 64 64">
+                        <svg aria-hidden="true" class="w-16 h-16 -rotate-90" viewBox="0 0 64 64">
                             <circle cx="32" cy="32" r="26" stroke="rgba(255,255,255,0.12)" stroke-width="6" fill="none"/>
                             <circle id="progress-ring-arc" cx="32" cy="32" r="26" stroke="#38bdf8" stroke-width="6" stroke-linecap="round" fill="none"
                                     stroke-dasharray="163.36" stroke-dashoffset="20"/>
@@ -522,6 +537,7 @@
             window.addEventListener('resize', resize);
             resize();
 
+            const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
             function draw() {
                 ctx.clearRect(0, 0, canvas.width, canvas.height);
                 for (const s of stars) {
@@ -532,7 +548,7 @@
                     ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
                     ctx.fill();
                 }
-                requestAnimationFrame(draw);
+                if (!reduceMotion) requestAnimationFrame(draw);
             }
             draw();
         }
@@ -553,8 +569,22 @@
         }
 
         function toggleSettingsPopover() {
-            document.getElementById('settings-popover').classList.toggle('hidden');
+            const pop = document.getElementById('settings-popover');
+            const btn = document.getElementById('settings-toggle-btn');
+            const isHidden = pop.classList.toggle('hidden');
+            if (btn) btn.setAttribute('aria-expanded', String(!isHidden));
         }
+
+        document.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Escape') {
+                const pop = document.getElementById('settings-popover');
+                if (pop && !pop.classList.contains('hidden')) {
+                    pop.classList.add('hidden');
+                    const btn = document.getElementById('settings-toggle-btn');
+                    if (btn) { btn.setAttribute('aria-expanded', 'false'); btn.focus(); }
+                }
+            }
+        });
 
         function quickPrompt(prefix) {
             const inp = document.getElementById('user-input');
@@ -1236,6 +1266,21 @@
             fetch('/api/voice/interrupt', { method: 'POST' }).catch(() => {});
         }
 
+        function showVoiceNotice(msg) {
+            updateOrbBubble(msg);
+            const bar = document.getElementById('voice-error-banner');
+            const txt = document.getElementById('voice-error-text');
+            if (bar && txt) {
+                txt.textContent = msg;
+                bar.classList.remove('hidden');
+            }
+        }
+
+        function clearVoiceNotice() {
+            const bar = document.getElementById('voice-error-banner');
+            if (bar) bar.classList.add('hidden');
+        }
+
         function toggleLiveSphereFromOrb() {
             if (isLiveVoiceActive) exitLiveSphereMode();
             else enterLiveSphereMode();
@@ -1243,10 +1288,13 @@
 
         async function enterLiveSphereMode() {
             if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
-                alert("Speech recognition isn't supported in this browser. Use Chrome or Edge!");
+                showVoiceNotice("Live voice requires Chrome or Edge. You can keep typing below!");
                 return;
             }
+            clearVoiceNotice();
             isLiveVoiceActive = true;
+            const orbBtn = document.getElementById('orb-voice-btn');
+            if (orbBtn) orbBtn.setAttribute('aria-pressed', 'true');
             document.getElementById('text-input-bar').classList.add('hidden');
             document.getElementById('live-call-bar').classList.remove('hidden');
 
@@ -1258,14 +1306,16 @@
             try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch(e) {}
         }
 
-        function exitLiveSphereMode() {
+        function exitLiveSphereMode(statusMessage = null) {
             isLiveVoiceActive = false;
+            const orbBtn = document.getElementById('orb-voice-btn');
+            if (orbBtn) orbBtn.setAttribute('aria-pressed', 'false');
             document.getElementById('live-call-bar').classList.add('hidden');
             document.getElementById('text-input-bar').classList.remove('hidden');
             if (liveRecognition) { try { liveRecognition.stop(); } catch(e) {} liveRecognition = null; }
             if (wakeLock) { wakeLock.release(); wakeLock = null; }
             updateSphereState("idle");
-            updateOrbBubble("How can I help you today? 😊");
+            updateOrbBubble(statusMessage || "How can I help you today? 😊");
         }
 
         function updateSphereState(state) {
@@ -1376,8 +1426,16 @@
                     sttLang = 'en-US';
                     liveRecognition.lang = 'en-US';
                 } else if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-                    updateOrbBubble('Mic blocked! Use HTTPS (8443) or allow mic.');
-                    exitLiveSphereMode();
+                    const msg = window.location.protocol === 'http:'
+                        ? 'Mic blocked on HTTP. Switch to HTTPS (8443) or allow mic.'
+                        : 'Microphone permission denied. Allow mic in browser settings.';
+                    showVoiceNotice(msg);
+                    exitLiveSphereMode(msg);
+                    return;
+                } else if (e.error === 'audio-capture') {
+                    const msg = 'No microphone detected or mic is busy in another app.';
+                    showVoiceNotice(msg);
+                    exitLiveSphereMode(msg);
                     return;
                 }
                 if (isLiveVoiceActive) {
@@ -1530,17 +1588,20 @@
                     }
                 }
 
-                sphereAnimationId = requestAnimationFrame(render);
+                if (!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+                    sphereAnimationId = requestAnimationFrame(render);
+                }
             }
             render();
         }
 
         function toggleVoiceInputOnce() {
             if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
-                alert("Speech recognition isn't supported in this browser.");
+                showVoiceNotice("Voice input requires Chrome or Edge. You can type below!");
                 return;
             }
             if (isLiveVoiceActive) return;
+            clearVoiceNotice();
             if (!singleRecognition) {
                 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
                 singleRecognition = new SpeechRec();
@@ -1549,13 +1610,23 @@
                 singleRecognition.maxAlternatives = 3;
                 singleRecognition.lang = sttLang;
                 const micBtn = document.getElementById('mic-btn');
-                singleRecognition.onstart = () => { micBtn.className = 'w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center animate-pulse'; };
+                singleRecognition.onstart = () => { micBtn.className = 'w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center animate-pulse shrink-0'; };
                 singleRecognition.onresult = (e) => {
                     const picked = pickBestTranscript(e.results[0]);
                     document.getElementById('user-input').value = picked.text;
                     sendMessage(null);
                 };
-                singleRecognition.onend = () => { micBtn.className = 'w-10 h-10 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 border border-white/15 flex items-center justify-center text-slate-200'; };
+                singleRecognition.onerror = (e) => {
+                    micBtn.className = 'w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 border border-white/15 flex items-center justify-center text-slate-200 transition shrink-0';
+                    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+                        showVoiceNotice(window.location.protocol === 'http:' ? 'Mic blocked on HTTP. Switch to HTTPS (8443) or allow mic.' : 'Microphone permission denied. Allow mic in browser settings.');
+                    } else if (e.error === 'audio-capture') {
+                        showVoiceNotice('No microphone detected or mic is busy.');
+                    } else if (e.error === 'no-speech') {
+                        updateOrbBubble('No speech heard — tap mic again anytime.');
+                    }
+                };
+                singleRecognition.onend = () => { micBtn.className = 'w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-slate-800/80 hover:bg-slate-700/80 border border-white/15 flex items-center justify-center text-slate-200 transition shrink-0'; };
             }
             singleRecognition.lang = sttLang;
             try { singleRecognition.start(); } catch(e) {}
@@ -1565,7 +1636,7 @@
             document.getElementById('messages-container').innerHTML = '';
         }
 
-        window.onload = async () => {
+        document.addEventListener('DOMContentLoaded', async () => {
             if (window.location.protocol === 'http:') {
                 const banner = document.getElementById('https-banner');
                 const link = document.getElementById('https-link');
@@ -1608,7 +1679,7 @@
                 if (st.vision) updateSensoryHUD(st.vision, st.activity);
                 if (st.study_summary) updateProgressAndInsights(st.study_summary, st.learned_insights);
             } catch(e) {}
-        };
+        });
     </script>
 </body>
 </html>
