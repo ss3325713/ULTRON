@@ -8,7 +8,7 @@ Runs both:
 import asyncio
 import socket
 import uvicorn
-from config import HOST, USER_NAME, DEVICE_NAME, SSL_ENABLED, SSL_CERT_PATH, SSL_KEY_PATH
+from config import HOST, USER_NAME, DEVICE_NAME, SSL_ENABLED, SSL_CERT_PATH, SSL_KEY_PATH, ALLOW_LAN_ACCESS
 
 HTTP_PORT = 8080
 HTTPS_PORT = 8443
@@ -37,8 +37,13 @@ def print_banner():
     print("=" * 68)
     print(f"  Device:         {DEVICE_NAME}")
     print(f"  Companion:      {USER_NAME}")
-    print(f"  [1] Secure TLS: https://localhost:{HTTPS_PORT}  (or https://{local_ip}:{HTTPS_PORT})")
-    print(f"  [2] Plain HTTP: http://localhost:{HTTP_PORT}   (or http://{local_ip}:{HTTP_PORT})")
+    print(f"  Bind Host:      {HOST} ({'LAN Enabled - Auth Required' if ALLOW_LAN_ACCESS else 'Localhost-Only'})")
+    if ALLOW_LAN_ACCESS:
+        print(f"  [1] Secure TLS: https://localhost:{HTTPS_PORT}  (or https://{local_ip}:{HTTPS_PORT})")
+        print(f"  [2] Plain HTTP: http://localhost:{HTTP_PORT}   (or http://{local_ip}:{HTTP_PORT})")
+    else:
+        print(f"  [1] Secure TLS: https://localhost:{HTTPS_PORT}")
+        print(f"  [2] Plain HTTP: http://localhost:{HTTP_PORT}")
     print("  Subsystems:     Vision (Camera 0), Activity Watcher, Brain, Speaker")
     print("=" * 68)
     print("\n[ULTRON] Starting dual servers... Both HTTP and HTTPS are active!\n")

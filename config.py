@@ -1,6 +1,7 @@
 """ULTRON Configuration Loader and System Settings."""
 
 import os
+import secrets
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -38,8 +39,12 @@ SSL_ENABLED = os.getenv("SSL_ENABLED", "true").lower() == "true"
 SSL_CERT_PATH = CERTS_DIR / "cert.pem"
 SSL_KEY_PATH = CERTS_DIR / "key.pem"
 
-# User and Device Info
-HOST = os.getenv("HOST", "0.0.0.0")
+# Network Binding & API Security (Defaults strictly to localhost)
+ALLOW_LAN_ACCESS = os.getenv("ALLOW_LAN_ACCESS", "false").lower() == "true"
+_configured_host = os.getenv("HOST", "127.0.0.1").strip() or "127.0.0.1"
+HOST = _configured_host if ALLOW_LAN_ACCESS else "127.0.0.1"
 PORT = int(os.getenv("PORT", "8080"))
+ULTRON_API_TOKEN = os.getenv("ULTRON_API_TOKEN", "").strip() or secrets.token_urlsafe(32)
+ULTRON_SESSION_SECRET = (os.getenv("ULTRON_SESSION_SECRET", "").strip().encode("utf-8")) or secrets.token_bytes(32)
 DEVICE_NAME = os.getenv("DEVICE_NAME", "HP EliteBook 745 G2")
 USER_NAME = os.getenv("USER_NAME", "Sumit")

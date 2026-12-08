@@ -59,25 +59,32 @@ class TaskExecutor:
     # APPLICATION MANAGEMENT
     # ==========================================
     def open_app(self, app_name: str) -> Dict[str, Any]:
-        """Launches a desktop application with clear error reporting if not found."""
+        """Launches a desktop application with safe URL/binary validation."""
         clean = app_name.lower().strip()
         cmd_str = APP_MAPPINGS.get(clean, clean)
 
-        # Handle URL launches (e.g. "google-chrome https://...")
-        if " " in cmd_str:
+        # Restrict direct URL launches strictly to http/https
+        if clean.startswith(("http://", "https://")):
+            parsed = urllib.parse.urlparse(clean)
+            if parsed.scheme in ("http", "https") and parsed.netloc:
+                subprocess.Popen(["xdg-open", clean], env=self.env, start_new_session=True)
+                return {"success": True, "app": clean, "message": f"Opened URL {clean}"}
+            return {"success": False, "app": clean, "error": "Blocked unsafe URL."}
+
+        # Handle mapped URL launches (e.g. "google-chrome https://...")
+        if clean in APP_MAPPINGS and " " in cmd_str:
             parts = cmd_str.split(" ", 1)
             binary = parts[0]
             args = parts[1:]
         else:
+            # Disallow arbitrary flags or paths when unmapped
+            if not re.fullmatch(r"[a-z0-9._+-]+", cmd_str):
+                return {"success": False, "app": clean, "error": f"Invalid application identifier '{clean}'."}
             binary = cmd_str
             args = []
 
         bin_path = shutil.which(binary)
         if not bin_path:
-            # Fallback to direct xdg-open if it looks like a URL or file
-            if clean.startswith("http://") or clean.startswith("https://"):
-                subprocess.Popen(["xdg-open", clean], env=self.env, start_new_session=True)
-                return {"success": True, "app": clean, "message": f"Opened URL {clean}"}
             return {
                 "success": False,
                 "app": clean,
@@ -106,13 +113,20 @@ class TaskExecutor:
         current_pid = os.getpid()
         parent_pid = os.getppid()
 
+        protected = {
+            "systemd", "init", "dbus-daemon", "pipewire", "pulseaudio",
+            "xorg", "gnome-shell", "gdm", "lightdm", "sshd", "uvicorn", "python3", "python"
+        }
         try:
             for p in psutil.process_iter(["pid", "name"]):
                 try:
                     if p.pid == current_pid or p.pid == parent_pid:
                         continue
                     p_name = p.info["name"] or ""
-                    if binary_name in p_name.lower() or (len(clean) >= 3 and clean in p_name.lower()):
+                    p_low = p_name.lower()
+                    if p_low in protected:
+                        continue
+                    if binary_name in p_low or (len(clean) >= 3 and clean in p_low):
                         p.terminate()
                         killed_count += 1
                 except (psutil.NoSuchProcess, psutil.AccessDenied):

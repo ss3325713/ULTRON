@@ -1019,27 +1019,40 @@
             const c = document.getElementById('camera-container');
             const feed = document.getElementById('live-feed');
             const btn = document.getElementById('toggle-camera-btn');
-            isCameraOpen = !isCameraOpen;
+            const nextState = !isCameraOpen;
 
-            try {
-                await fetch('/api/camera/toggle', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({active: isCameraOpen})
-                });
-            } catch(e) {}
-
-            if (isCameraOpen) {
-                c.classList.remove('hidden');
-                feed.src = '/video_feed?t=' + Date.now();
-                btn.className = 'glass-pill px-3 py-1.5 text-xs font-medium rounded-full border-rose-400/60 bg-rose-500/25 transition flex items-center gap-1.5 text-white';
-                btn.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-400 animate-pulse"></span> <span class="hidden sm:inline">Live On</span>';
-            } else {
-                c.classList.add('hidden');
+            if (!nextState) {
+                isCameraOpen = false;
                 feed.src = '';
+                c.classList.add('hidden');
                 btn.className = 'glass-pill px-3 py-1.5 text-xs font-medium rounded-full hover:border-cyan-400/50 transition flex items-center gap-1.5 text-slate-200';
                 btn.innerHTML = '<i class="fa-solid fa-video text-cyan-300"></i> <span class="hidden sm:inline">Live Camera</span>';
+                try {
+                    await fetch('/api/camera/toggle', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({active: false})
+                    });
+                } catch(e) {}
+                return;
             }
+
+            try {
+                const resp = await fetch('/api/camera/toggle', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({active: true})
+                });
+                if (!resp.ok) return;
+            } catch(e) {
+                return;
+            }
+
+            isCameraOpen = true;
+            c.classList.remove('hidden');
+            feed.src = '/video_feed?t=' + Date.now();
+            btn.className = 'glass-pill px-3 py-1.5 text-xs font-medium rounded-full border-rose-400/60 bg-rose-500/25 transition flex items-center gap-1.5 text-white';
+            btn.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-400 animate-pulse"></span> <span class="hidden sm:inline">Live On</span>';
         }
 
         async function analyzeLiveCameraFrame() {
