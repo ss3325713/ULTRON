@@ -94,6 +94,17 @@
         .katex-display { overflow-x: auto; overflow-y: hidden; padding: 0.35rem 0; margin: 0.35rem 0; }
         .math-prose p { margin-bottom: 0.3rem; }
         .math-prose p:last-child { margin-bottom: 0; }
+        @media (max-width: 639px) {
+            #settings-popover {
+                position: fixed;
+                left: 0.75rem;
+                right: 0.75rem;
+                top: 6rem;
+                width: auto;
+                max-height: calc(100vh - 7rem);
+                overflow-y: auto;
+            }
+        }
     </style>
 </head>
 <body class="cosmos-bg text-slate-100 min-h-screen flex flex-col font-sans selection:bg-blue-500/40 relative overflow-x-hidden">
@@ -193,6 +204,48 @@
                     <span>Presence: <strong id="val-presence" class="text-emerald-300">Checking</strong></span>
                     <span id="val-fatigue" class="capitalize text-cyan-300">Normal</span>
                 </div>
+                <div id="lan-settings-section" class="pt-2 border-t border-white/10 space-y-2 text-[11px]">
+                    <div class="flex items-center justify-between">
+                        <span class="font-semibold text-slate-200"><i class="fa-solid fa-wifi text-cyan-300 mr-1" aria-hidden="true"></i>Network</span>
+                        <span id="lan-status-badge" class="px-2 py-0.5 rounded-full bg-white/10 text-slate-300 text-[10px] font-semibold">Localhost Only</span>
+                    </div>
+                    <div id="lan-address-text" class="hidden text-[10px] text-cyan-300 font-mono break-all bg-slate-950/80 border border-white/15 rounded-lg px-2 py-1"></div>
+                    <div id="lan-host-actions" class="hidden space-y-1.5">
+                        <button id="lan-pair-btn" type="button" onclick="generatePairingCode()" class="w-full py-1.5 px-2.5 rounded-lg bg-blue-600/80 hover:bg-blue-500 text-white font-semibold transition text-[11px]">
+                            <i class="fa-solid fa-key mr-1" aria-hidden="true"></i> Generate 6-Digit Pairing PIN
+                        </button>
+                        <div id="lan-pair-box" class="hidden p-2 rounded-lg bg-emerald-500/20 border border-emerald-400/60 text-center">
+                            <div class="text-[10px] text-slate-200">One-Time LAN Pairing PIN (<span id="lan-pair-ttl">120</span>s)</div>
+                            <div id="lan-pair-code" class="text-base font-mono font-bold tracking-wider text-emerald-300">------</div>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <a href="/api/auth/ca-cert" class="flex-1 text-center py-1 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-cyan-300 font-semibold transition text-[10px]">
+                                <i class="fa-solid fa-download mr-1" aria-hidden="true"></i>CA Cert
+                            </a>
+                            <button type="button" onclick="revokeRemoteSessions()" class="flex-1 py-1 px-2 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-300 font-semibold transition text-[10px]">
+                                Revoke Sessions
+                            </button>
+                        </div>
+                    </div>
+                    <button id="lan-logout-btn" type="button" onclick="logoutSession()" class="hidden w-full py-1.5 px-2.5 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-300 font-semibold transition text-[11px]">
+                        <i class="fa-solid fa-right-from-bracket mr-1" aria-hidden="true"></i> Sign Out Device
+                    </button>
+                </div>
+                <details id="voice-diag-details" class="pt-2 border-t border-white/10 text-[10px] text-slate-300">
+                    <summary class="cursor-pointer font-semibold text-slate-200 flex items-center justify-between">
+                        <span><i class="fa-solid fa-wave-square text-cyan-300 mr-1" aria-hidden="true"></i>Voice Diagnostics</span>
+                        <span id="diag-state-pill" class="px-1.5 py-0.5 rounded bg-white/10 font-mono text-[9px] text-cyan-300">IDLE</span>
+                    </summary>
+                    <div class="mt-1.5 space-y-1 bg-slate-950/80 border border-white/15 rounded-lg p-2 font-mono text-[9px]">
+                        <div>Session: <span id="diag-session-id" class="text-white">0</span> | Cycle: <span id="diag-listen-cycles" class="text-emerald-300">0</span></div>
+                        <div>Latency: Token <span id="diag-token-ms" class="text-cyan-300">--</span>ms | Audio <span id="diag-audio-ms" class="text-cyan-300">--</span>ms</div>
+                        <div>Chunks (Q/Play/Done/Fail): <span id="diag-chunks" class="text-white">0/0/0/0</span></div>
+                        <button type="button" onclick="refreshServerVoiceDiag()" class="mt-1 w-full py-1 px-2 rounded bg-white/10 hover:bg-white/20 text-cyan-300 font-sans text-[10px] font-semibold transition">
+                            Refresh Server Telemetry
+                        </button>
+                        <div id="diag-server-line" class="text-slate-400">Server: ready</div>
+                    </div>
+                </details>
             </div>
         </div>
     </header>
@@ -598,19 +651,66 @@
         }
 
         // ==========================================
-        // WEBSOCKET REAL-TIME SYNC
+        // WEBSOCKET REAL-TIME SYNC & RECONNECTION
         // ==========================================
+        let wsReconnectDelay = 1500;
+        let wsReconnectTimer = null;
+
+        function setSocketBadge(state) {
+            const el = document.getElementById('socket-status');
+            if (!el) return;
+            if (state === 'online') {
+                el.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse" aria-hidden="true"></span> Online';
+                el.className = 'glass-pill inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium text-emerald-300';
+            } else if (state === 'offline') {
+                el.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-rose-400 mr-1.5" aria-hidden="true"></span> Offline';
+                el.className = 'glass-pill inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium text-rose-300';
+            } else {
+                el.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400 mr-1.5 animate-pulse" aria-hidden="true"></span> Reconnecting...';
+                el.className = 'glass-pill inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium text-amber-300';
+            }
+        }
+
         function connectWebSocket() {
+            if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
+            if (navigator && navigator.onLine === false) {
+                setSocketBadge('offline');
+                return;
+            }
+            if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+                return;
+            }
             const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             const wsUrl = `${proto}//${window.location.host}/ws`;
             ws = new WebSocket(wsUrl);
 
             ws.onopen = () => {
-                document.getElementById('socket-status').innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse"></span> Online';
+                wsReconnectDelay = 1500;
+                setSocketBadge('online');
             };
-            ws.onclose = () => {
-                document.getElementById('socket-status').innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-rose-400 mr-1.5"></span> Reconnecting...';
-                setTimeout(connectWebSocket, 2000);
+            ws.onclose = async (ev) => {
+                if (ev && ev.code === 1008) {
+                    setSocketBadge('offline');
+                    window.location.reload();
+                    return;
+                }
+                // Check if session expired/revoked when WS closed or handshake rejected (1006)
+                if (navigator && navigator.onLine !== false) {
+                    try {
+                        const probe = await fetch('/api/status');
+                        if (probe.status === 401) {
+                            setSocketBadge('offline');
+                            window.location.reload();
+                            return;
+                        }
+                    } catch(e) {}
+                }
+                setSocketBadge(navigator && navigator.onLine === false ? 'offline' : 'reconnecting');
+                wsReconnectTimer = setTimeout(connectWebSocket, wsReconnectDelay);
+                wsReconnectDelay = Math.min(15000, Math.round(wsReconnectDelay * 1.6));
+            };
+            ws.onerror = () => {
+                try { ws.close(); } catch(e) {}
             };
             ws.onmessage = (event) => {
                 const data = JSON.parse(event.data);
@@ -622,9 +722,15 @@
                     appendMessage('ultron', data.text, true);
                     recordUltronUtterance(data.text);
                     updateOrbBubble(data.text);
+                } else if (data.type === 'audio_interrupt') {
+                    const minId = data.min_utterance_id || 0;
+                    if (minId > minValidUtteranceId) {
+                        minValidUtteranceId = minId;
+                    }
+                    clearLocalAudioQueue('server_interrupt');
                 } else if (data.type === 'audio_playback') {
                     if (data.text) recordUltronUtterance(data.text);
-                    enqueueBrowserAudio(data.audio_base64, data.mime_type || 'audio/mp3', data.text || '');
+                    enqueueBrowserAudio(data);
                 } else if (data.type === 'action_execution') {
                     renderVisualAction(data.action);
                     if (data.action && data.action.mode_state) applyModeAndTimers(data.action.mode_state);
@@ -914,6 +1020,42 @@
             while (feed.children.length > 5) feed.removeChild(feed.lastChild);
         }
 
+        let activeChatAbortController = null;
+
+        function createStreamingUltronBubble() {
+            const container = document.getElementById('messages-container');
+            const row = document.createElement('div');
+            row.className = 'flex items-start gap-3';
+            row.innerHTML = `
+                <div class="w-8 h-8 rounded-xl bg-blue-500/25 border border-blue-400/35 flex items-center justify-center text-cyan-300 text-xs font-bold shrink-0 mt-0.5">U</div>
+                <div class="border-white/15 bg-slate-900/55 text-slate-100 math-prose border rounded-2xl rounded-tl-sm px-4 py-2.5 max-w-[85%] shadow-sm leading-relaxed">
+                    <span class="text-slate-400 italic text-xs">Thinking...</span>
+                </div>
+            `;
+            container.appendChild(row);
+            container.scrollTop = container.scrollHeight;
+            return row;
+        }
+
+        function updateStreamingBubble(row, rawText, renderMath = false) {
+            if (!row) return;
+            const body = row.children[1];
+            // Strip unfinished [[ACTION:...]] or [[TEACHER_VOICE:...]] tags during live token stream
+            let preview = String(rawText || '').replace(/^\s*\[\[ACTION:[^\]]+\]\]\s*/, '');
+            preview = preview.replace(/\[\[TEACHER_VOICE:[\s\S]*$/g, '').trim();
+            body.innerHTML = formatMessageWithMath(preview || '...');
+            if (renderMath && typeof renderMathInElement === 'function') {
+                try {
+                    renderMathInElement(row, {
+                        delimiters: [{left: '$$', right: '$$', display: true}, {left: '$', right: '$', display: false}],
+                        throwOnError: false
+                    });
+                } catch(e) {}
+            }
+            const container = document.getElementById('messages-container');
+            container.scrollTop = container.scrollHeight;
+        }
+
         async function sendMessage(e) {
             if (e) e.preventDefault();
             const input = document.getElementById('user-input');
@@ -922,39 +1064,132 @@
 
             if (!text && !imgData) return;
 
+            // Cancel any previous in-flight response & stale audio playback immediately
+            if (activeChatAbortController) {
+                try { activeChatAbortController.abort(); } catch(err) {}
+            }
+            stopAllUltronAudio();
+            activeChatAbortController = new AbortController();
+            const reqSentAt = performance.now();
+
             appendMessage('user', text || 'Analyze this image for me.', false, imgData);
             input.value = '';
             clearPendingImage();
-            updateSphereState("thinking");
+            setVoiceState('PROCESSING', 'chat_request_sent');
 
             try {
-                let resp;
                 if (imgData) {
-                    resp = await fetch('/api/analyze_image', {
+                    const resp = await fetch('/api/analyze_image', {
                         method: 'POST',
                         headers: {'Content-Type': 'application/json'},
+                        signal: activeChatAbortController.signal,
                         body: JSON.stringify({
                             image_base64: imgData,
                             prompt: text || "Analyze this image clearly for study or understanding."
                         })
                     });
-                } else {
-                    resp = await fetch('/api/chat', {
-                        method: 'POST',
-                        headers: {'Content-Type': 'application/json'},
-                        body: JSON.stringify({message: text})
-                    });
+                    if (resp.status === 401) { window.location.reload(); return; }
+                    const data = await resp.json();
+                    if (!resp.ok || data.error) {
+                        appendMessage('ultron', data.error || 'Could not analyze image.');
+                        recoverPostResponseState(0);
+                        return;
+                    }
+                    if (data.reply) recordUltronUtterance(data.reply);
+                    appendMessage('ultron', data.reply);
+                    updateOrbBubble(data.reply);
+                    if (data.mode_state) applyModeAndTimers(data.mode_state);
+                    if (data.action) renderVisualAction(data.action);
+                    recoverPostResponseState(data.utterance_id || 0);
+                    return;
                 }
-                const data = await resp.json();
-                if (data.reply) recordUltronUtterance(data.reply);
-                appendMessage('ultron', data.reply);
-                updateOrbBubble(data.reply);
-                if (data.mode_state) applyModeAndTimers(data.mode_state);
-                if (data.action) renderVisualAction(data.action);
+
+                // Streamed chat + overlapped incremental TTS
+                const resp = await fetch('/api/chat/stream', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    signal: activeChatAbortController.signal,
+                    body: JSON.stringify({message: text})
+                });
+                if (resp.status === 401) { window.location.reload(); return; }
+                if (!resp.ok || !resp.body) {
+                    const errData = await resp.json().catch(() => ({}));
+                    appendMessage('ultron', errData.error || errData.detail || 'Connection hiccup, Sumit.');
+                    recoverPostResponseState(0);
+                    return;
+                }
+
+                const streamRow = createStreamingUltronBubble();
+                const reader = resp.body.getReader();
+                const decoder = new TextDecoder();
+                let ndjsonBuf = '';
+                let accumText = '';
+                let finalDone = null;
+                let rafPending = false;
+
+                const schedulePaint = () => {
+                    if (rafPending) return;
+                    rafPending = true;
+                    requestAnimationFrame(() => {
+                        rafPending = false;
+                        updateStreamingBubble(streamRow, accumText, false);
+                    });
+                };
+
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    ndjsonBuf += decoder.decode(value, { stream: true });
+                    const lines = ndjsonBuf.split('\n');
+                    ndjsonBuf = lines.pop() || '';
+                    for (const line of lines) {
+                        if (!line.trim()) continue;
+                        let ev;
+                        try { ev = JSON.parse(line); } catch(err) { continue; }
+                        if (ev.type === 'delta') {
+                            accumText += ev.text || '';
+                            if (ev.first_token_ms && !voiceDiag.lastFirstTokenMs) {
+                                voiceDiag.lastFirstTokenMs = Math.round(ev.first_token_ms);
+                                renderVoiceDiagnostics();
+                            }
+                            schedulePaint();
+                        } else if (ev.type === 'done') {
+                            finalDone = ev;
+                        } else if (ev.type === 'error') {
+                            appendMessage('ultron', ev.error || 'Voice response error.');
+                        }
+                    }
+                }
+
+                if (finalDone) {
+                    if (finalDone.reply) recordUltronUtterance(finalDone.reply);
+                    updateStreamingBubble(streamRow, finalDone.reply || accumText, true);
+                    updateOrbBubble(finalDone.reply || accumText);
+                    if (finalDone.mode_state) applyModeAndTimers(finalDone.mode_state);
+                    if (finalDone.action) renderVisualAction(finalDone.action);
+                    if (finalDone.timings && finalDone.timings.first_token_ms) {
+                        voiceDiag.lastFirstTokenMs = Math.round(finalDone.timings.first_token_ms);
+                        renderVoiceDiagnostics();
+                    }
+                    recoverPostResponseState(finalDone.utterance_id || 0);
+                } else {
+                    recoverPostResponseState(0);
+                }
             } catch (err) {
+                if (err && err.name === 'AbortError') return;
                 appendMessage('ultron', "Connection hiccup, Sumit. Still right here.");
-                updateSphereState(isLiveVoiceActive ? "listening" : "idle");
+                recoverPostResponseState(0);
             }
+        }
+
+        function recoverPostResponseState(expectedUtteranceId) {
+            // If audio is muted or zero utterance was queued, return straight to LISTENING / IDLE cleanly
+            setTimeout(() => {
+                if (!isUltronSpeaking && audioQueue.length === 0 && voiceState === 'PROCESSING') {
+                    setVoiceState(isLiveVoiceActive ? 'LISTENING' : 'IDLE', 'response_no_audio_recovery');
+                    if (isLiveVoiceActive && !liveRecognition) startLiveRecognitionCycle();
+                }
+            }, expectedUtteranceId ? 4500 : 120);
         }
 
         function formatMessageWithMath(rawText) {
@@ -1122,14 +1357,88 @@
         }
 
         // ==========================================
-        // QUEUED AUDIO PLAYBACK, AEC & ZERO-SELF-ECHO ENGINE
+        // VOICE STATE MACHINE, ORDERED AUDIO QUEUE & DIAGNOSTICS
         // ==========================================
+        let voiceState = 'IDLE'; // IDLE | LISTENING | PROCESSING | RESPONDING | ERROR | RECOVERING
+        let listeningSessionSeq = 0;
+        let activeListeningSessionId = 0;
+        let recognitionRestartTimer = null;
+        let listeningWatchdogTimer = null;
+        let speechStallWatchdog = null;
+        let echoSettleTimer = null;
+        let paragraphPauseTimer = null;
+        let noSpeechStreak = 0;
+        let recognitionErrorStreak = 0;
+        let lastSpeechActivityAt = 0;
+
         let audioQueue = [];
+        let seenAudioKeys = new Set();
+        let minValidUtteranceId = 0;
         let isAudioQueueDraining = false;
         let ultronSpeechEndedAt = 0;
         let dirtyEchoUtterance = false;
         let recentUltronUtterances = [];
         let sttLang = localStorage.getItem('ultron_stt_lang') || 'en-IN';
+
+        const voiceDiag = {
+            state: 'IDLE',
+            sessionId: 0,
+            listeningCycles: 0,
+            chunksQueued: 0,
+            chunksPlayed: 0,
+            chunksCompleted: 0,
+            chunksFailed: 0,
+            lastFirstTokenMs: 0,
+            lastFirstAudioMs: 0,
+            transitions: [],
+        };
+
+        function setVoiceState(nextState, reason = '') {
+            if (voiceState === nextState && !reason) return;
+            const prev = voiceState;
+            voiceState = nextState;
+            voiceDiag.state = nextState;
+            voiceDiag.transitions.push({ ts: Date.now(), from: prev, to: nextState, reason, sid: activeListeningSessionId });
+            if (voiceDiag.transitions.length > 40) voiceDiag.transitions.shift();
+
+            const map = {
+                'IDLE': 'idle',
+                'ERROR': 'idle',
+                'LISTENING': 'listening',
+                'RECOVERING': 'listening',
+                'PROCESSING': 'thinking',
+                'RESPONDING': 'speaking',
+            };
+            updateSphereState(map[nextState] || 'idle');
+            renderVoiceDiagnostics();
+        }
+
+        function renderVoiceDiagnostics() {
+            const p = document.getElementById('diag-state-pill');
+            if (p) p.textContent = voiceState;
+            const sid = document.getElementById('diag-session-id');
+            if (sid) sid.textContent = String(activeListeningSessionId);
+            const cyc = document.getElementById('diag-listen-cycles');
+            if (cyc) cyc.textContent = String(voiceDiag.listeningCycles);
+            const tms = document.getElementById('diag-token-ms');
+            if (tms) tms.textContent = voiceDiag.lastFirstTokenMs ? String(voiceDiag.lastFirstTokenMs) : '--';
+            const ams = document.getElementById('diag-audio-ms');
+            if (ams) ams.textContent = voiceDiag.lastFirstAudioMs ? String(voiceDiag.lastFirstAudioMs) : '--';
+            const chk = document.getElementById('diag-chunks');
+            if (chk) chk.textContent = `${audioQueue.length}/${voiceDiag.chunksPlayed}/${voiceDiag.chunksCompleted}/${voiceDiag.chunksFailed}`;
+        }
+
+        async function refreshServerVoiceDiag() {
+            try {
+                const r = await fetch('/api/voice/diagnostics');
+                if (!r.ok) return;
+                const d = await r.json();
+                const el = document.getElementById('diag-server-line');
+                if (el) {
+                    el.textContent = `Server: utt ${d.utterances_completed}/${d.utterances_started} | chunks ${d.chunks_generated} (retry ${d.chunks_retried}, fail ${d.chunks_failed}) | avg1st ${d.avg_first_chunk_ms}ms`;
+                }
+            } catch(e) {}
+        }
 
         function recordUltronUtterance(text) {
             if (!text) return;
@@ -1152,20 +1461,15 @@
             const now = Date.now();
             const sinceEnd = ultronSpeechEndedAt > 0 ? (now - ultronSpeechEndedAt) : 99999;
 
-            // Only suspect echo while Ultron is speaking, immediately after (< 2.8s), or on a dirty interim started during playback
-            if (!isUltronSpeaking && !dirtyEchoUtterance && sinceEnd > 2800) {
+            if (!isUltronSpeaking && !dirtyEchoUtterance && sinceEnd > 2400) {
                 return false;
             }
 
             for (const entry of recentUltronUtterances) {
                 if ((now - entry.at) > 15000) continue;
-
-                // Full phrase echo inside Ultron's spoken line (only during tight echo window)
-                if (entry.text.includes(cleanJoin) && (isUltronSpeaking || sinceEnd < 2400)) {
+                if (entry.text.includes(cleanJoin) && (isUltronSpeaking || sinceEnd < 2200)) {
                     return true;
                 }
-
-                // Word overlap ratio check for trailing sentence fragments
                 const uSet = new Set(entry.words);
                 let hits = 0;
                 for (const w of words) { if (uSet.has(w)) hits++; }
@@ -1184,20 +1488,59 @@
             if (singleRecognition) singleRecognition.lang = lang;
         }
 
-        function enqueueBrowserAudio(base64, mimeType, text) {
-            audioQueue.push({ base64, mimeType: mimeType || 'audio/mp3', text: text || '' });
+        function enqueueBrowserAudio(payload) {
+            const item = (typeof payload === 'object' && payload !== null)
+                ? payload
+                : { audio_base64: arguments[0], mime_type: arguments[1] || 'audio/mp3', text: arguments[2] || '', utterance_id: 0, chunk_index: 0, is_final: true, paragraph_end: true };
+
+            const uid = Number(item.utterance_id || 0);
+            const cidx = Number(item.chunk_index || 0);
+            if (uid > 0 && uid < minValidUtteranceId) {
+                return; // Stale chunk from cancelled utterance
+            }
+            const dedupKey = uid > 0 ? `${uid}:${cidx}` : `${Date.now()}:${cidx}:${(item.text || '').slice(0, 20)}`;
+            if (uid > 0 && seenAudioKeys.has(dedupKey)) {
+                return;
+            }
+            if (uid > 0) seenAudioKeys.add(dedupKey);
+            if (seenAudioKeys.size > 200) seenAudioKeys.clear();
+
+            if (cidx === 0 && item.latency_ms) {
+                voiceDiag.lastFirstAudioMs = Math.round(item.latency_ms);
+            }
+            voiceDiag.chunksQueued++;
+
+            audioQueue.push({
+                base64: item.audio_base64 || '',
+                mimeType: item.mime_type || 'audio/mp3',
+                text: item.text || '',
+                utteranceId: uid,
+                chunkIndex: cidx,
+                isFinal: item.is_final !== false,
+                paragraphEnd: Boolean(item.paragraph_end),
+            });
+            audioQueue.sort((a, b) => (a.utteranceId - b.utteranceId) || (a.chunkIndex - b.chunkIndex));
+            renderVoiceDiagnostics();
             drainAudioQueue();
         }
 
         function finishSpeechSession() {
+            if (speechStallWatchdog) { clearTimeout(speechStallWatchdog); speechStallWatchdog = null; }
             isAudioQueueDraining = false;
             isUltronSpeaking = false;
             ultronSpeechEndedAt = Date.now();
             document.getElementById('audio-indicator').classList.add('hidden');
-            // Wait quietly for room speaker echo to settle without stopping mic (zero tick!)
-            setTimeout(() => {
+
+            if (echoSettleTimer) clearTimeout(echoSettleTimer);
+            echoSettleTimer = setTimeout(() => {
                 if (!isUltronSpeaking) {
-                    updateSphereState(isLiveVoiceActive ? "listening" : "idle");
+                    dirtyEchoUtterance = false;
+                    if (isLiveVoiceActive) {
+                        setVoiceState('LISTENING', 'tts_finished');
+                        if (!liveRecognition) startLiveRecognitionCycle();
+                    } else {
+                        setVoiceState('IDLE', 'tts_finished');
+                    }
                 }
             }, 650);
         }
@@ -1205,65 +1548,129 @@
         function drainAudioQueue() {
             if (isAudioQueueDraining) return;
             if (audioQueue.length === 0) {
-                finishSpeechSession();
                 return;
             }
+            if (paragraphPauseTimer) { clearTimeout(paragraphPauseTimer); paragraphPauseTimer = null; }
+            if (speechStallWatchdog) { clearTimeout(speechStallWatchdog); speechStallWatchdog = null; }
+
             isAudioQueueDraining = true;
             isUltronSpeaking = true;
             dirtyEchoUtterance = true;
-            updateSphereState("speaking");
+            setVoiceState('RESPONDING', 'audio_chunk_playing');
             document.getElementById('audio-indicator').classList.remove('hidden');
 
             const item = audioQueue.shift();
+            voiceDiag.chunksPlayed++;
+            renderVoiceDiagnostics();
 
-            // Zero-latency Browser Instant Speech option
+            const onChunkDone = (hadError = false) => {
+                if (hadError) voiceDiag.chunksFailed++;
+                else voiceDiag.chunksCompleted++;
+                isAudioQueueDraining = false;
+                renderVoiceDiagnostics();
+
+                if (audioQueue.length > 0) {
+                    const pauseMs = item.paragraphEnd ? 320 : 25;
+                    paragraphPauseTimer = setTimeout(() => drainAudioQueue(), pauseMs);
+                } else if (item.isFinal) {
+                    finishSpeechSession();
+                } else {
+                    // Waiting for next streaming chunk; safety stall guard if server disconnects mid-stream
+                    speechStallWatchdog = setTimeout(() => {
+                        if (isUltronSpeaking && audioQueue.length === 0) {
+                            finishSpeechSession();
+                        }
+                    }, 12000);
+                }
+            };
+
             if (item.mimeType === 'browser-instant' && 'speechSynthesis' in window) {
                 const utter = new SpeechSynthesisUtterance(item.text);
-                utter.rate = 1.06;
+                utter.rate = 1.04;
                 utter.pitch = 0.96;
                 const voices = window.speechSynthesis.getVoices() || [];
                 const malePref = voices.find(v => /male|david|mark|daniel|guy|prabhat|rishi|google uk english male/i.test(v.name) && /en/i.test(v.lang))
                               || voices.find(v => /en/i.test(v.lang));
                 if (malePref) utter.voice = malePref;
-                utter.onend = () => {
-                    isAudioQueueDraining = false;
-                    drainAudioQueue();
-                };
-                utter.onerror = () => {
-                    isAudioQueueDraining = false;
-                    drainAudioQueue();
-                };
+                utter.onend = () => onChunkDone(false);
+                utter.onerror = () => onChunkDone(true);
                 window.speechSynthesis.speak(utter);
                 return;
             }
 
+            if (!item.base64) {
+                onChunkDone(true);
+                return;
+            }
             const audio = document.getElementById('ultron-audio');
             audio.src = `data:${item.mimeType};base64,${item.base64}`;
-            audio.onended = () => {
-                isAudioQueueDraining = false;
-                drainAudioQueue();
-            };
-            audio.onerror = () => {
-                isAudioQueueDraining = false;
-                drainAudioQueue();
-            };
+            audio.onended = () => onChunkDone(false);
+            audio.onerror = () => onChunkDone(true);
             audio.play().catch(e => {
                 console.log('Autoplay caught:', e);
-                isAudioQueueDraining = false;
-                drainAudioQueue();
+                onChunkDone(true);
             });
         }
 
-        function stopAllUltronAudio() {
+        function clearLocalAudioQueue(reason = 'local_stop') {
+            if (paragraphPauseTimer) { clearTimeout(paragraphPauseTimer); paragraphPauseTimer = null; }
+            if (speechStallWatchdog) { clearTimeout(speechStallWatchdog); speechStallWatchdog = null; }
+            if (echoSettleTimer) { clearTimeout(echoSettleTimer); echoSettleTimer = null; }
             audioQueue = [];
             isAudioQueueDraining = false;
             isUltronSpeaking = false;
+            dirtyEchoUtterance = false;
             ultronSpeechEndedAt = Date.now();
             const audio = document.getElementById('ultron-audio');
-            if (audio) { audio.pause(); audio.currentTime = 0; }
+            if (audio) {
+                audio.onended = null;
+                audio.onerror = null;
+                try { audio.pause(); audio.removeAttribute('src'); audio.load(); } catch(e) {}
+            }
             if ('speechSynthesis' in window) { try { window.speechSynthesis.cancel(); } catch(e) {} }
             document.getElementById('audio-indicator').classList.add('hidden');
-            fetch('/api/voice/interrupt', { method: 'POST' }).catch(() => {});
+            renderVoiceDiagnostics();
+        }
+
+        function stopAllUltronAudio() {
+            minValidUtteranceId += 1;
+            clearLocalAudioQueue('user_interrupt');
+            fetch('/api/voice/interrupt', { method: 'POST' })
+                .then(r => r.ok ? r.json() : null)
+                .then(d => {
+                    if (d && d.min_utterance_id && d.min_utterance_id > minValidUtteranceId) {
+                        minValidUtteranceId = d.min_utterance_id;
+                    }
+                })
+                .catch(() => {});
+        }
+
+        function cleanupRecognition() {
+            if (recognitionRestartTimer) { clearTimeout(recognitionRestartTimer); recognitionRestartTimer = null; }
+            if (listeningWatchdogTimer) { clearTimeout(listeningWatchdogTimer); listeningWatchdogTimer = null; }
+            if (liveRecognition) {
+                const old = liveRecognition;
+                liveRecognition = null;
+                old.onstart = old.onaudiostart = old.onsoundstart = old.onresult = old.onerror = old.onend = null;
+                try { old.abort(); } catch(e) { try { old.stop(); } catch(e2) {} }
+            }
+        }
+
+        function resetListeningWatchdog(sid) {
+            if (listeningWatchdogTimer) clearTimeout(listeningWatchdogTimer);
+            lastSpeechActivityAt = Date.now();
+            listeningWatchdogTimer = setTimeout(() => {
+                if (!isLiveVoiceActive || sid !== activeListeningSessionId) return;
+                if (voiceState !== 'LISTENING') return;
+                noSpeechStreak += 1;
+                if (noSpeechStreak >= 3) {
+                    exitLiveSphereMode("Paused after silence — tap Orb anytime to resume.");
+                    return;
+                }
+                setVoiceState('RECOVERING', 'silence_watchdog_recycle');
+                cleanupRecognition();
+                startLiveRecognitionCycle();
+            }, 22000);
         }
 
         function showVoiceNotice(msg) {
@@ -1288,34 +1695,200 @@
 
         async function enterLiveSphereMode() {
             if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+                setVoiceState('ERROR', 'speech_api_unsupported');
                 showVoiceNotice("Live voice requires Chrome or Edge. You can keep typing below!");
                 return;
             }
             clearVoiceNotice();
             isLiveVoiceActive = true;
+            noSpeechStreak = 0;
+            recognitionErrorStreak = 0;
             const orbBtn = document.getElementById('orb-voice-btn');
             if (orbBtn) orbBtn.setAttribute('aria-pressed', 'true');
             document.getElementById('text-input-bar').classList.add('hidden');
             document.getElementById('live-call-bar').classList.remove('hidden');
 
-            // Start speech recognition immediately inside click gesture (no competing getUserMedia mic lock)
-            startLiveVoiceLoop();
-            updateSphereState("listening");
+            startLiveRecognitionCycle();
+            setVoiceState('LISTENING', 'live_call_started');
             updateOrbBubble("I'm listening, Sumit...");
 
             try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch(e) {}
         }
 
-        function exitLiveSphereMode(statusMessage = null) {
+        function exitLiveSphereMode(statusMessage = null, isError = false) {
             isLiveVoiceActive = false;
+            activeListeningSessionId = ++listeningSessionSeq; // Invalidate any in-flight STT callbacks
+            cleanupRecognition();
+            if (activeChatAbortController) {
+                try { activeChatAbortController.abort(); } catch(e) {}
+                activeChatAbortController = null;
+            }
             const orbBtn = document.getElementById('orb-voice-btn');
             if (orbBtn) orbBtn.setAttribute('aria-pressed', 'false');
             document.getElementById('live-call-bar').classList.add('hidden');
             document.getElementById('text-input-bar').classList.remove('hidden');
-            if (liveRecognition) { try { liveRecognition.stop(); } catch(e) {} liveRecognition = null; }
-            if (wakeLock) { wakeLock.release(); wakeLock = null; }
-            updateSphereState("idle");
+            if (wakeLock) { try { wakeLock.release(); } catch(e) {} wakeLock = null; }
+            setVoiceState(isError ? 'ERROR' : 'IDLE', isError ? 'live_call_error_exit' : 'live_call_stopped');
             updateOrbBubble(statusMessage || "How can I help you today? 😊");
+        }
+
+        function startLiveRecognitionCycle() {
+            if (!isLiveVoiceActive) return;
+            cleanupRecognition();
+            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRec) return;
+
+            const mySid = ++listeningSessionSeq;
+            activeListeningSessionId = mySid;
+            voiceDiag.listeningCycles += 1;
+            const rec = new SpeechRec();
+            liveRecognition = rec;
+            rec.continuous = true;
+            rec.interimResults = true;
+            rec.maxAlternatives = 3;
+            rec.lang = sttLang;
+
+            let fatalErrorHandled = false;
+
+            rec.onstart = () => {
+                if (mySid !== activeListeningSessionId) return;
+                recognitionErrorStreak = 0;
+                resetListeningWatchdog(mySid);
+                if (voiceState === 'RECOVERING') {
+                    setVoiceState('LISTENING', 'rec_restarted');
+                }
+            };
+
+            rec.onaudiostart = () => {
+                if (mySid !== activeListeningSessionId) return;
+                resetListeningWatchdog(mySid);
+            };
+
+            rec.onresult = (e) => {
+                if (mySid !== activeListeningSessionId) return;
+                resetListeningWatchdog(mySid);
+
+                const lastIdx = e.results.length - 1;
+                const resultObj = e.results[lastIdx];
+                const picked = pickBestTranscript(resultObj);
+                const transcript = picked.text;
+                const sinceEnd = Date.now() - ultronSpeechEndedAt;
+
+                // Barge-in detection while ULTRON speaks or within echo tail
+                if (isUltronSpeaking || sinceEnd < 850) {
+                    dirtyEchoUtterance = true;
+                    const low = transcript.toLowerCase();
+                    if ((low.includes("ultron stop") || low === "stop" || low.includes("stop speaking") || low.includes("quiet") || low.includes("wait")) && picked.confidence >= 0.50) {
+                        stopAllUltronAudio();
+                        dirtyEchoUtterance = false;
+                        setVoiceState('LISTENING', 'user_barge_in');
+                    }
+                    return;
+                }
+
+                // Ignore spurious transcripts while a request is already processing
+                if (voiceState === 'PROCESSING') {
+                    return;
+                }
+
+                userVoiceEnergy = 0.85;
+                if (!resultObj.isFinal && transcript.length > 0) {
+                    noSpeechStreak = 0;
+                    updateOrbBubble('Heard: ' + transcript);
+                }
+
+                if (resultObj.isFinal) {
+                    if (picked.confidence > 0 && picked.confidence < 0.35 && normalizeWords(transcript).length <= 2) {
+                        dirtyEchoUtterance = false;
+                        return;
+                    }
+                    if (isSelfEcho(transcript)) {
+                        dirtyEchoUtterance = false;
+                        return;
+                    }
+                    dirtyEchoUtterance = false;
+                    noSpeechStreak = 0;
+                    if (transcript.length > 1) {
+                        document.getElementById('user-input').value = transcript;
+                        sendMessage(null);
+                    }
+                }
+            };
+
+            rec.onerror = (e) => {
+                if (mySid !== activeListeningSessionId) return;
+                console.warn('[LiveVoice error]:', e.error);
+                if (e.error === 'language-not-supported' && sttLang !== 'en-US') {
+                    sttLang = 'en-US';
+                    rec.lang = 'en-US';
+                    return;
+                }
+                if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+                    fatalErrorHandled = true;
+                    const msg = window.location.protocol === 'http:'
+                        ? 'Mic blocked on HTTP. Switch to HTTPS (8443) or allow mic.'
+                        : 'Microphone permission denied. Allow mic in browser settings.';
+                    showVoiceNotice(msg);
+                    exitLiveSphereMode(msg, true);
+                    return;
+                }
+                if (e.error === 'audio-capture') {
+                    fatalErrorHandled = true;
+                    const msg = 'No microphone detected or mic is busy in another app.';
+                    showVoiceNotice(msg);
+                    exitLiveSphereMode(msg, true);
+                    return;
+                }
+                if (e.error === 'no-speech') {
+                    noSpeechStreak += 1;
+                    return; // Let single onend handler manage clean restart or pause
+                }
+                recognitionErrorStreak += 1;
+                if (recognitionErrorStreak >= 5) {
+                    fatalErrorHandled = true;
+                    const msg = 'Voice service unavailable right now. Type below or retry Live Call.';
+                    showVoiceNotice(msg);
+                    exitLiveSphereMode(msg, true);
+                }
+            };
+
+            rec.onend = () => {
+                if (mySid !== activeListeningSessionId || fatalErrorHandled) return;
+                liveRecognition = null;
+                if (listeningWatchdogTimer) { clearTimeout(listeningWatchdogTimer); listeningWatchdogTimer = null; }
+                if (!isLiveVoiceActive) return;
+
+                if (noSpeechStreak >= 3) {
+                    exitLiveSphereMode("Paused after silence — tap Orb anytime to resume.");
+                    return;
+                }
+
+                // Single clean debounced restart (never races with onerror)
+                const delay = recognitionErrorStreak > 0 ? Math.min(1500, 350 * recognitionErrorStreak) : 140;
+                if (voiceState === 'LISTENING') setVoiceState('RECOVERING', 'rec_cycle_restart');
+                recognitionRestartTimer = setTimeout(() => {
+                    if (isLiveVoiceActive && mySid === activeListeningSessionId) {
+                        startLiveRecognitionCycle();
+                        if (voiceState === 'RECOVERING') setVoiceState('LISTENING', 'rec_cycle_resumed');
+                    }
+                }, delay);
+            };
+
+            try {
+                rec.start();
+            } catch(e) {
+                console.warn('[LiveVoice start error]:', e);
+                recognitionErrorStreak += 1;
+                cleanupRecognition();
+                if (isLiveVoiceActive && recognitionErrorStreak < 5) {
+                    setVoiceState('RECOVERING', 'rec_start_retry');
+                    recognitionRestartTimer = setTimeout(() => {
+                        if (isLiveVoiceActive) startLiveRecognitionCycle();
+                    }, 350 * recognitionErrorStreak);
+                } else {
+                    exitLiveSphereMode('Voice recognition could not start.', true);
+                }
+            }
         }
 
         function updateSphereState(state) {
@@ -1365,89 +1938,6 @@
                 }
             }
             return { text: best, confidence: bestScore };
-        }
-
-        function startLiveVoiceLoop() {
-            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-            liveRecognition = new SpeechRec();
-            liveRecognition.continuous = true;
-            liveRecognition.interimResults = true;
-            liveRecognition.maxAlternatives = 3;
-            liveRecognition.lang = sttLang;
-
-            liveRecognition.onresult = (e) => {
-                const lastIdx = e.results.length - 1;
-                const resultObj = e.results[lastIdx];
-                const picked = pickBestTranscript(resultObj);
-                const transcript = picked.text;
-                const sinceEnd = Date.now() - ultronSpeechEndedAt;
-
-                // During speaking or within 850ms tail settle window: allow ONLY explicit barge-in
-                if (isUltronSpeaking || sinceEnd < 850) {
-                    dirtyEchoUtterance = true;
-                    const low = transcript.toLowerCase();
-                    if ((low.includes("ultron stop") || low === "stop" || low.includes("stop speaking") || low.includes("quiet") || low.includes("shut up")) && picked.confidence >= 0.55) {
-                        stopAllUltronAudio();
-                        dirtyEchoUtterance = false;
-                        updateSphereState("listening");
-                    }
-                    return;
-                }
-
-                userVoiceEnergy = 0.85;
-                if (!resultObj.isFinal && transcript.length > 0) {
-                    updateOrbBubble('Heard: ' + transcript);
-                }
-
-                if (resultObj.isFinal) {
-                    // Reject ambient noise / low-confidence tiny fragments
-                    if (picked.confidence > 0 && picked.confidence < 0.35 && normalizeWords(transcript).length <= 2) {
-                        dirtyEchoUtterance = false;
-                        return;
-                    }
-
-                    // Strict echo filter against Ultron's own trailing voice
-                    if (isSelfEcho(transcript)) {
-                        console.log('[Echo Filtered]:', transcript);
-                        dirtyEchoUtterance = false;
-                        return;
-                    }
-
-                    dirtyEchoUtterance = false;
-                    if (transcript.length > 1) {
-                        document.getElementById('user-input').value = transcript;
-                        sendMessage(null);
-                    }
-                }
-            };
-            liveRecognition.onerror = (e) => {
-                console.warn('[LiveVoice error]:', e.error);
-                if (e.error === 'language-not-supported' && sttLang !== 'en-US') {
-                    sttLang = 'en-US';
-                    liveRecognition.lang = 'en-US';
-                } else if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-                    const msg = window.location.protocol === 'http:'
-                        ? 'Mic blocked on HTTP. Switch to HTTPS (8443) or allow mic.'
-                        : 'Microphone permission denied. Allow mic in browser settings.';
-                    showVoiceNotice(msg);
-                    exitLiveSphereMode(msg);
-                    return;
-                } else if (e.error === 'audio-capture') {
-                    const msg = 'No microphone detected or mic is busy in another app.';
-                    showVoiceNotice(msg);
-                    exitLiveSphereMode(msg);
-                    return;
-                }
-                if (isLiveVoiceActive) {
-                    setTimeout(() => { try { liveRecognition.start(); } catch(err) {} }, 450);
-                }
-            };
-            liveRecognition.onend = () => {
-                if (isLiveVoiceActive) {
-                    setTimeout(() => { try { if (liveRecognition) liveRecognition.start(); } catch(e) {} }, 150);
-                }
-            };
-            try { liveRecognition.start(); } catch(e) { console.warn('[LiveVoice start error]:', e); }
         }
 
         // ==========================================
@@ -1636,6 +2126,11 @@
             document.getElementById('messages-container').innerHTML = '';
         }
 
+        window.addEventListener('beforeunload', () => {
+            cleanupRecognition();
+            clearLocalAudioQueue('unload');
+        });
+
         document.addEventListener('DOMContentLoaded', async () => {
             if (window.location.protocol === 'http:') {
                 const banner = document.getElementById('https-banner');
@@ -1672,14 +2167,88 @@
                 });
             }
 
+            window.addEventListener('offline', () => {
+                setSocketBadge('offline');
+                if (ws) { try { ws.close(); } catch(e) {} }
+            });
+            window.addEventListener('online', () => {
+                wsReconnectDelay = 1500;
+                setSocketBadge('reconnecting');
+                connectWebSocket();
+            });
+
             try {
                 const res = await fetch('/api/status');
+                if (res.status === 401) { window.location.reload(); return; }
                 const st = await res.json();
                 if (st.mode_state) applyModeAndTimers(st.mode_state);
                 if (st.vision) updateSensoryHUD(st.vision, st.activity);
                 if (st.study_summary) updateProgressAndInsights(st.study_summary, st.learned_insights);
+                if (st.network) updateNetworkStatusHUD(st.network);
             } catch(e) {}
         });
+
+        let pairCountdownTimer = null;
+        function updateNetworkStatusHUD(net) {
+            if (!net) return;
+            const badge = document.getElementById('lan-status-badge');
+            const addrEl = document.getElementById('lan-address-text');
+            const hostActions = document.getElementById('lan-host-actions');
+            const logoutBtn = document.getElementById('lan-logout-btn');
+            if (net.lan_access_enabled) {
+                if (badge) {
+                    badge.textContent = 'LAN Active (HTTPS)';
+                    badge.className = 'px-2 py-0.5 rounded-full bg-emerald-500/25 text-emerald-300 text-[10px] font-semibold';
+                }
+                const addrs = (net.lan_urls || []).concat(net.hostname_url ? [net.hostname_url] : []);
+                if (addrEl && addrs.length) {
+                    addrEl.textContent = addrs.join(' • ');
+                    addrEl.classList.remove('hidden');
+                }
+                if (hostActions && net.is_loopback_client) hostActions.classList.remove('hidden');
+                if (logoutBtn && !net.is_loopback_client) logoutBtn.classList.remove('hidden');
+            } else {
+                if (badge) badge.textContent = 'Localhost Only';
+                if (addrEl) addrEl.classList.add('hidden');
+                if (hostActions) hostActions.classList.add('hidden');
+                if (logoutBtn) logoutBtn.classList.add('hidden');
+            }
+        }
+
+        async function generatePairingCode() {
+            const resp = await fetch('/api/auth/pairing-code', { method: 'POST' });
+            if (resp.status === 401) { window.location.reload(); return; }
+            const data = await resp.json();
+            if (!resp.ok || !data.code) return;
+            const box = document.getElementById('lan-pair-box');
+            const codeEl = document.getElementById('lan-pair-code');
+            const ttlEl = document.getElementById('lan-pair-ttl');
+            codeEl.textContent = data.code;
+            box.classList.remove('hidden');
+            let rem = data.expires_in || 120;
+            ttlEl.textContent = rem;
+            if (pairCountdownTimer) clearInterval(pairCountdownTimer);
+            pairCountdownTimer = setInterval(() => {
+                rem -= 1;
+                if (rem <= 0) {
+                    clearInterval(pairCountdownTimer);
+                    codeEl.textContent = 'EXPIRED';
+                    box.classList.add('hidden');
+                } else {
+                    ttlEl.textContent = rem;
+                }
+            }, 1000);
+        }
+
+        async function revokeRemoteSessions() {
+            const resp = await fetch('/api/auth/revoke-sessions', { method: 'POST' });
+            if (resp.ok) updateOrbBubble('All remote LAN sessions revoked.');
+        }
+
+        async function logoutSession() {
+            await fetch('/api/auth/logout', { method: 'POST' });
+            window.location.reload();
+        }
     </script>
 </body>
 </html>

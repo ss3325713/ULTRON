@@ -44,8 +44,14 @@ Or directly with the virtual environment:
 "cd /home/sumit/Desktop/ULTRON && .venv/bin/python3 main.py"
 
 ### 2. Access the Dashboard
-- **On this Laptop**: [http://localhost:8080](http://localhost:8080)
-- **On your Phone / Tablet** (connected to the same Wi-Fi): `http://192.168.31.8:8080`
+- **On this Laptop (Default Localhost-Only)**: [https://localhost:8443](https://localhost:8443) or [http://127.0.0.1:8080](http://127.0.0.1:8080)
+- **Optional Secure LAN Access (Explicit Opt-In):**
+  1. Set `ALLOW_LAN_ACCESS=true` in `.env` (optional: set a strong `ULTRON_API_TOKEN`). Plain HTTP `:8080` stays strictly bound to `127.0.0.1` — LAN clients are served **only over HTTPS `:8443`** and restricted to private LAN IPs.
+  2. Restrict host firewall (`ufw`) strictly to your home Wi-Fi subnet (replace `wlo1` and `192.168.31.0/24` with your local interface/subnet; never forward ports or enable UPnP):
+     ```bash
+     sudo ufw allow in on wlo1 from 192.168.31.0/24 to any port 8443 proto tcp
+     ```
+  3. On your phone/tablet, download and install ULTRON's public Root CA certificate (`certs/ca.crt` or `/api/auth/ca-cert`) once so camera & microphone APIs run in a trusted HTTPS context, then sign in with a **6-digit Pairing PIN** generated from the laptop dashboard Settings popover.
 
 ---
 

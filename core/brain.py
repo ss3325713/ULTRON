@@ -92,6 +92,59 @@ class UltronBrain:
         activity_state: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """Generates conversational response and executes desktop actions & web searches."""
+        fast = self._try_deterministic_intents(user_message, vision_state, activity_state)
+        if fast is not None:
+            return fast
+
+        active_window = (activity_state or {}).get("window_title", "")
+        context_prompt = self._build_conversational_prompt(user_message, vision_state, activity_state)
+        reply = self._call_gemini_or_ollama(context_prompt)
+        return self._finalize_conversational_reply(reply, user_message, active_window)
+
+    def generate_chat_response_stream(
+        self,
+        user_message: str,
+        vision_state: Optional[Dict[str, Any]] = None,
+        activity_state: Optional[Dict[str, Any]] = None,
+    ):
+        """Yields streaming events: {'type': 'token', 'text': ..., 'first_token_ms': ...} and {'type': 'done', 'result': ...}."""
+        t0 = time.perf_counter()
+        fast = self._try_deterministic_intents(user_message, vision_state, activity_state)
+        if fast is not None:
+            fast_timings = {"first_token_ms": round((time.perf_counter() - t0) * 1000.0, 1), "total_gen_ms": round((time.perf_counter() - t0) * 1000.0, 1), "mode": "deterministic"}
+            fast["timings"] = fast_timings
+            yield {"type": "done", "result": fast}
+            return
+
+        active_window = (activity_state or {}).get("window_title", "")
+        context_prompt = self._build_conversational_prompt(user_message, vision_state, activity_state)
+        chunks: List[str] = []
+        first_token_ms = None
+        for tok in self._stream_gemini_or_ollama(context_prompt):
+            if not tok:
+                continue
+            if first_token_ms is None:
+                first_token_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            chunks.append(tok)
+            yield {"type": "token", "text": tok, "first_token_ms": first_token_ms}
+
+        full_raw = "".join(chunks).strip() or None
+        result = self._finalize_conversational_reply(full_raw, user_message, active_window)
+        total_gen_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        result["timings"] = {
+            "first_token_ms": first_token_ms if first_token_ms is not None else total_gen_ms,
+            "total_gen_ms": total_gen_ms,
+            "mode": "stream",
+        }
+        yield {"type": "done", "result": result}
+
+    def _try_deterministic_intents(
+        self,
+        user_message: str,
+        vision_state: Optional[Dict[str, Any]] = None,
+        activity_state: Optional[Dict[str, Any]] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Handles proactive feedback, study commands, SymPy math, scheduler, desktop/media controls, and vision."""
         lowered = self._normalize_stt(user_message)
         action_data = None
 
@@ -811,7 +864,15 @@ class UltronBrain:
                 return {"reply": reply, "action": None, "emotion": "calm"}
             return self.analyze_image(raw_jpg, mime_type="image/jpeg", user_prompt=user_message)
 
-        # 6. Conversational Mentorship & Study Dialogue
+        return None
+
+    def _build_conversational_prompt(
+        self,
+        user_message: str,
+        vision_state: Optional[Dict[str, Any]] = None,
+        activity_state: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Builds full context prompt for conversational & study LLM turns."""
         recent_chats = self.db.get_recent_chat(limit=6)
         learner_ctx = self.learner.get_learner_context_for_prompt()
         mode_state = self.mode_manager.get_state()
@@ -846,9 +907,13 @@ class UltronBrain:
         for c in recent_chats:
             context_prompt += f"{c['role'].upper()}: {c['message']}\n"
         context_prompt += f"USER: {user_message}\nULTRON:"
+        return context_prompt
 
-        reply = self._call_gemini_or_ollama(context_prompt)
-        reply = reply or f"I'm with you, {USER_NAME}. What should we focus on next?"
+    def _finalize_conversational_reply(
+        self, raw_reply: Optional[str], user_message: str, active_window: str
+    ) -> Dict[str, Any]:
+        reply = raw_reply or f"I'm with you, {USER_NAME}. What should we focus on next?"
+        action_data = None
 
         # Parse & genuinely execute any LLM action tag so Ultron never fakes mode/timer updates
         tag_m = re.search(r"\[\[ACTION:([^\]]+)\]\]", reply)
@@ -877,7 +942,7 @@ class UltronBrain:
                 ms = self.mode_manager.set_mode("coding", subject="Software & Debugging", trigger_phrase=user_message, window_title=active_window)
                 action_data = {"type": "mode_change", "mode_state": ms}
             elif cmd == "START_BREAK":
-                mins = int(kv.get("minutes", "5")) if str(kv.get("minutes", "5")).isdigit() else 5
+                mins = int(kv["minutes"]) if str(kv.get("minutes", "5")).isdigit() else 5
                 ms = self.mode_manager.set_mode("break", duration_minutes=mins, trigger_phrase=user_message, window_title=active_window)
                 action_data = {"type": "mode_change", "mode_state": ms}
             elif cmd == "EXIT_MODE":
@@ -1045,6 +1110,47 @@ ULTRON:"""
         except Exception as e:
             print(f"[Brain] Local Ollama fallback error: {e}")
         return None
+
+    def _stream_gemini_or_ollama(self, prompt: str):
+        """Yields incremental text chunks from Gemini streaming API with local Ollama stream fallback."""
+        yielded = False
+        if self.client:
+            try:
+                for chunk in self.client.models.generate_content_stream(
+                    model=self.model,
+                    contents=prompt,
+                ):
+                    txt = getattr(chunk, "text", None)
+                    if txt:
+                        yielded = True
+                        yield txt
+                if yielded:
+                    return
+            except Exception as e:
+                print(f"[Brain] Gemini stream error (falling back to Ollama): {e}")
+
+        if not yielded:
+            try:
+                with httpx.stream(
+                    "POST",
+                    f"{OLLAMA_BASE_URL}/api/generate",
+                    json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": True},
+                    timeout=15.0,
+                ) as resp:
+                    if resp.status_code == 200:
+                        for line in resp.iter_lines():
+                            if not line:
+                                continue
+                            try:
+                                import json as _json
+                                obj = _json.loads(line)
+                                piece = obj.get("response", "")
+                                if piece:
+                                    yield piece
+                            except Exception:
+                                pass
+            except Exception as e:
+                print(f"[Brain] Local Ollama stream fallback error: {e}")
 
     def _handle_tool_intent(self, user_message: str) -> Dict[str, Any]:
         """Extracts tool requirement from chat and calls ToolBuilder."""

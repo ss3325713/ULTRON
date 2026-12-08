@@ -11,14 +11,18 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
+import re
+import secrets
 import socket
+import threading
 import time
 import urllib.parse
 import uvicorn
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Dict, Any, List, Optional
@@ -27,9 +31,13 @@ from config import (
     ALLOW_LAN_ACCESS,
     HOST,
     PORT,
+    SSL_CA_CERT_PATH,
     STATIC_DIR,
     ULTRON_API_TOKEN,
     ULTRON_SESSION_SECRET,
+    ULTRON_SESSION_TTL_SEC,
+    get_local_hostnames,
+    get_local_lan_ips,
 )
 from memory.db import MemoryDB
 from vision.detector import VisionDetector
@@ -101,14 +109,29 @@ def on_guardian_intervention(reason: str, text: str):
     })
 
 
-def on_speaker_audio(text: str, audio_bytes: bytes, mime_type: str = "audio/mp3"):
-    """Callback when ULTRON speaks aloud (streams sentence chunks for zero-lag playback)."""
+def on_speaker_audio(text: str, audio_bytes: bytes, mime_type: str = "audio/mp3", meta: Optional[Dict[str, Any]] = None):
+    """Callback when ULTRON speaks aloud (streams ordered sentence/paragraph chunks)."""
     b64_audio = base64.b64encode(audio_bytes).decode("utf-8") if audio_bytes else ""
+    m = meta or {}
     threadsafe_broadcast({
         "type": "audio_playback",
         "text": text,
         "mime_type": mime_type,
-        "audio_base64": b64_audio
+        "audio_base64": b64_audio,
+        "utterance_id": m.get("utterance_id", 0),
+        "chunk_index": m.get("chunk_index", 0),
+        "total_chunks": m.get("total_chunks"),
+        "is_final": m.get("is_final", True),
+        "paragraph_end": m.get("paragraph_end", True),
+        "latency_ms": m.get("latency_ms", 0.0),
+    })
+
+
+def on_speaker_interrupt(min_utterance_id: int):
+    """Notifies all connected UIs to cancel stale playback queues immediately."""
+    threadsafe_broadcast({
+        "type": "audio_interrupt",
+        "min_utterance_id": min_utterance_id,
     })
 
 
@@ -128,6 +151,7 @@ def on_timer_complete(kind: str, text: str):
 
 guardian.set_intervention_listener(on_guardian_intervention)
 speaker.set_on_speak_listener(on_speaker_audio)
+speaker.set_on_interrupt_listener(on_speaker_interrupt)
 brain.mode_manager.set_callbacks(
     on_state_broadcast=on_mode_broadcast,
     on_timer_complete=on_timer_complete
@@ -158,44 +182,115 @@ app = FastAPI(title="ULTRON Companion Core", lifespan=lifespan)
 SESSION_COOKIE_NAME = "ultron_session"
 LOOPBACK_IPS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 
+_auth_lock = threading.Lock()
+_SESSION_EPOCH = 1
+_ACTIVE_PAIRING_CODES: Dict[str, float] = {}  # hmac_hex -> expires_at
+_FAILED_LOGINS: Dict[str, List[float]] = {}  # ip -> [timestamps]
+
 
 def _get_allowed_hostnames() -> set:
     allowed = {"localhost", "127.0.0.1", "::1", "[::1]"}
     if ALLOW_LAN_ACCESS:
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.connect(("8.8.8.8", 80))
-            allowed.add(s.getsockname()[0])
-            s.close()
-        except Exception:
-            pass
-        try:
-            allowed.add(socket.gethostname().lower())
-        except Exception:
-            pass
+        for ip in get_local_lan_ips():
+            allowed.add(ip)
+        for hn in get_local_hostnames():
+            allowed.add(hn.lower())
     return allowed
 
 
 def _is_loopback(client_ip: Optional[str]) -> bool:
-    return bool(client_ip and client_ip in LOOPBACK_IPS)
+    if not client_ip:
+        return False
+    if client_ip in LOOPBACK_IPS:
+        return True
+    try:
+        ip_obj = ipaddress.ip_address(client_ip.split("%")[0])
+        return ip_obj.is_loopback
+    except ValueError:
+        return False
 
 
-def _sign_session(ttl_sec: int = 43200) -> str:
-    exp = str(int(time.time()) + ttl_sec)
-    sig = hmac.new(ULTRON_SESSION_SECRET, exp.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{exp}.{sig}"
+def _is_authorized_network_ip(client_ip: Optional[str]) -> bool:
+    """Allows loopback always, or RFC1918/private/link-local LAN IPs only when ALLOW_LAN_ACCESS=true."""
+    if not client_ip:
+        return False
+    if _is_loopback(client_ip):
+        return True
+    if not ALLOW_LAN_ACCESS:
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(client_ip.split("%")[0])
+        # Handle IPv4-mapped IPv6 ::ffff:192.168.x.x
+        if ip_obj.version == 6 and ip_obj.ipv4_mapped:
+            ip_obj = ip_obj.ipv4_mapped
+        return ip_obj.is_private or ip_obj.is_link_local or ip_obj.is_loopback
+    except ValueError:
+        return False
+
+
+def _sign_session(ttl_sec: int = ULTRON_SESSION_TTL_SEC) -> str:
+    exp = str(int(time.time()) + max(1, ttl_sec))
+    payload = f"{exp}.{_SESSION_EPOCH}"
+    sig = hmac.new(ULTRON_SESSION_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
 
 
 def _verify_session(cookie_val: Optional[str]) -> bool:
-    if not cookie_val or "." not in cookie_val:
+    if not cookie_val:
         return False
-    exp_str, sig = cookie_val.split(".", 1)
-    if not exp_str.isdigit():
+    parts = cookie_val.split(".")
+    if len(parts) != 3:
+        return False
+    exp_str, epoch_str, sig = parts
+    if not (exp_str.isdigit() and epoch_str.isdigit()):
+        return False
+    if int(epoch_str) != _SESSION_EPOCH:
         return False
     if int(exp_str) < int(time.time()):
         return False
-    expected = hmac.new(ULTRON_SESSION_SECRET, exp_str.encode("utf-8"), hashlib.sha256).hexdigest()
+    payload = f"{exp_str}.{epoch_str}"
+    expected = hmac.new(ULTRON_SESSION_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
     return hmac.compare_digest(sig, expected)
+
+
+def _hash_pairing_code(code: str) -> str:
+    return hmac.new(ULTRON_SESSION_SECRET, f"pair:{code}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _consume_pairing_code(candidate: str) -> bool:
+    if not candidate or len(candidate) != 6 or not candidate.isdigit():
+        return False
+    cand_hash = _hash_pairing_code(candidate)
+    now = time.time()
+    with _auth_lock:
+        # Prune expired codes first
+        expired = [h for h, exp in _ACTIVE_PAIRING_CODES.items() if exp < now]
+        for h in expired:
+            _ACTIVE_PAIRING_CODES.pop(h, None)
+        for h, exp in list(_ACTIVE_PAIRING_CODES.items()):
+            if hmac.compare_digest(h, cand_hash) and exp >= now:
+                _ACTIVE_PAIRING_CODES.pop(h, None)  # single-use
+                return True
+    return False
+
+
+def _check_rate_limit(client_ip: str) -> None:
+    now = time.time()
+    with _auth_lock:
+        recent = [t for t in _FAILED_LOGINS.get(client_ip, []) if (now - t) < 300.0]
+        _FAILED_LOGINS[client_ip] = recent
+        if len(recent) >= 5 and (now - recent[-1]) < 60.0:
+            raise HTTPException(status_code=429, detail="Too many failed login attempts. Try again in 60 seconds.")
+
+
+def _record_login_failure(client_ip: str) -> None:
+    with _auth_lock:
+        _FAILED_LOGINS.setdefault(client_ip, []).append(time.time())
+
+
+def _clear_login_failures(client_ip: str) -> None:
+    with _auth_lock:
+        _FAILED_LOGINS.pop(client_ip, None)
 
 
 def _verify_bearer_or_header(headers) -> bool:
@@ -213,7 +308,6 @@ def _verify_bearer_or_header(headers) -> bool:
 def _validate_host_and_origin(headers, allow_cross_origin_nav: bool = False) -> None:
     host_hdr = (headers.get("host") or "").strip().lower()
     if host_hdr:
-        # Strip port safely (handles IPv6 [::1]:8080 or host:port)
         if host_hdr.startswith("["):
             host_only = host_hdr.split("]")[0] + "]"
         else:
@@ -234,6 +328,11 @@ def _validate_host_and_origin(headers, allow_cross_origin_nav: bool = False) -> 
 
 
 async def require_auth(request: Request):
+    client_ip = request.client.host if request.client else None
+    if not _is_authorized_network_ip(client_ip):
+        raise HTTPException(status_code=403, detail="Access restricted to local network.")
+    if not _is_loopback(client_ip) and request.url.scheme != "https":
+        raise HTTPException(status_code=403, detail="HTTPS required for LAN access.")
     _validate_host_and_origin(request.headers, allow_cross_origin_nav=False)
     if _verify_bearer_or_header(request.headers):
         return True
@@ -245,14 +344,22 @@ async def require_auth(request: Request):
 @app.middleware("http")
 async def security_headers_middleware(request: Request, call_next):
     path = request.url.path
+    client_ip = request.client.host if request.client else None
+
+    # Enforce private/local network boundary & HTTPS-only on remote clients
+    if not _is_authorized_network_ip(client_ip):
+        return JSONResponse({"detail": "Access restricted to local network."}, status_code=403)
+    if not _is_loopback(client_ip) and request.url.scheme != "https":
+        return JSONResponse({"detail": "HTTPS required for LAN access."}, status_code=403)
+
     # Protect /static/* cleanly against untrusted hosts and unauthorized LAN clients
     if path.startswith("/static"):
         try:
             _validate_host_and_origin(request.headers, allow_cross_origin_nav=False)
         except HTTPException as exc:
             return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
-        client_ip = request.client.host if request.client else None
-        if ALLOW_LAN_ACCESS and not _is_loopback(client_ip):
+        # Allow /static/vendor/* on valid LAN/host so login.html renders offline without leaks
+        if not path.startswith("/static/vendor/") and ALLOW_LAN_ACCESS and not _is_loopback(client_ip):
             if not (_verify_bearer_or_header(request.headers) or _verify_session(request.cookies.get(SESSION_COOKIE_NAME))):
                 return JSONResponse({"detail": "Authentication required."}, status_code=401)
 
@@ -260,6 +367,9 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "same-origin"
+    host_only = (request.headers.get("host") or "").split(":")[0].lower()
+    if request.url.scheme == "https" and host_only not in ("localhost", "127.0.0.1", "::1", "[::1]"):
+        response.headers["Strict-Transport-Security"] = "max-age=86400"
     if path.startswith("/api/") or path == "/video_feed":
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -288,14 +398,26 @@ class AuthLoginRequest(BaseModel):
 
 @app.post("/api/auth/login")
 async def auth_login_endpoint(request: Request, req: Optional[AuthLoginRequest] = None):
-    """Exchanges an API token (in JSON body or Authorization header) for an HttpOnly SameSite=Strict cookie."""
+    """Exchanges an API token or one-time 6-digit pairing code for an HttpOnly SameSite=Strict cookie."""
+    client_ip = request.client.host if request.client else "unknown"
+    if not _is_authorized_network_ip(client_ip):
+        raise HTTPException(status_code=403, detail="Access restricted to local network.")
+    if not _is_loopback(client_ip) and request.url.scheme != "https":
+        raise HTTPException(status_code=403, detail="HTTPS required for LAN authentication.")
     _validate_host_and_origin(request.headers, allow_cross_origin_nav=False)
+    _check_rate_limit(client_ip)
+
     is_https = request.url.scheme == "https"
     candidate = (req.token.strip() if req and req.token else "")
     header_ok = _verify_bearer_or_header(request.headers)
-    body_ok = bool(candidate and hmac.compare_digest(candidate, ULTRON_API_TOKEN))
-    if not (header_ok or body_ok):
-        raise HTTPException(status_code=401, detail="Invalid authentication token.")
+    token_ok = bool(candidate and hmac.compare_digest(candidate, ULTRON_API_TOKEN))
+    pairing_ok = _consume_pairing_code(candidate)
+
+    if not (header_ok or token_ok or pairing_ok):
+        _record_login_failure(client_ip)
+        raise HTTPException(status_code=401, detail="Invalid pairing code or API token.")
+
+    _clear_login_failures(client_ip)
     resp = JSONResponse({"status": "authenticated"})
     resp.set_cookie(
         key=SESSION_COOKIE_NAME,
@@ -308,33 +430,111 @@ async def auth_login_endpoint(request: Request, req: Optional[AuthLoginRequest] 
     return resp
 
 
+@app.post("/api/auth/pairing-code", dependencies=[Depends(require_auth)])
+async def create_pairing_code_endpoint(request: Request):
+    """Generates a single-use 6-digit pairing PIN (valid 120s) strictly from the host laptop."""
+    client_ip = request.client.host if request.client else None
+    if not _is_loopback(client_ip):
+        raise HTTPException(status_code=403, detail="Pairing codes can only be created from the host machine.")
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    expires_at = time.time() + 120.0
+    with _auth_lock:
+        # Keep only latest active code(s) cleanly bounded
+        _ACTIVE_PAIRING_CODES.clear()
+        _ACTIVE_PAIRING_CODES[_hash_pairing_code(code)] = expires_at
+    lan_ips = get_local_lan_ips() if ALLOW_LAN_ACCESS else []
+    return {
+        "code": code,
+        "expires_in": 120,
+        "lan_urls": [f"https://{ip}:8443" for ip in lan_ips],
+    }
+
+
+@app.post("/api/auth/logout")
+async def auth_logout_endpoint(request: Request):
+    _validate_host_and_origin(request.headers, allow_cross_origin_nav=False)
+    resp = JSONResponse({"status": "logged_out"})
+    resp.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return resp
+
+
+@app.post("/api/auth/revoke-sessions", dependencies=[Depends(require_auth)])
+async def revoke_sessions_endpoint(request: Request):
+    """Invalidates all active session cookies AND terminates active remote WebSockets."""
+    global _SESSION_EPOCH
+    client_ip = request.client.host if request.client else None
+    if not _is_loopback(client_ip):
+        raise HTTPException(status_code=403, detail="Only host machine can revoke all sessions.")
+    with _auth_lock:
+        _SESSION_EPOCH += 1
+        _ACTIVE_PAIRING_CODES.clear()
+    # Actively close connected remote WebSockets so revocation takes effect immediately
+    for ws in list(active_websockets):
+        try:
+            ws_ip = ws.client.host if ws.client else None
+            if not _is_loopback(ws_ip):
+                await ws.close(code=1008)
+                if ws in active_websockets:
+                    active_websockets.remove(ws)
+        except Exception:
+            pass
+    # Re-issue a fresh session cookie for the local host caller
+    resp = JSONResponse({"status": "revoked", "session_epoch": _SESSION_EPOCH})
+    resp.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=_sign_session(),
+        httponly=True,
+        samesite="strict",
+        secure=(request.url.scheme == "https"),
+        path="/",
+    )
+    return resp
+
+
+@app.get("/api/auth/ca-cert")
+async def download_ca_cert_endpoint(request: Request):
+    """Serves ONLY the public Root CA certificate so authorized devices can establish HTTPS trust."""
+    client_ip = request.client.host if request.client else None
+    if not _is_authorized_network_ip(client_ip):
+        raise HTTPException(status_code=403, detail="Access restricted to local network.")
+    _validate_host_and_origin(request.headers, allow_cross_origin_nav=True)
+    if not SSL_CA_CERT_PATH.exists():
+        raise HTTPException(status_code=404, detail="Local Root CA certificate not found.")
+    return FileResponse(
+        path=str(SSL_CA_CERT_PATH),
+        media_type="application/x-x509-ca-cert",
+        filename="ultron-local-ca.crt",
+    )
+
+
 @app.get("/", response_class=HTMLResponse)
 async def get_index(request: Request):
     _validate_host_and_origin(request.headers, allow_cross_origin_nav=True)
     if "token" in request.query_params:
         return JSONResponse(
-            {"detail": "API tokens in URLs are forbidden. Use Authorization header or POST /api/auth/login."},
+            {"detail": "API tokens in URLs are forbidden. Sign in via POST /api/auth/login or Authorization header."},
             status_code=400,
         )
 
     client_ip = request.client.host if request.client else None
-    is_https = request.url.scheme == "https"
+    if not _is_authorized_network_ip(client_ip):
+        return JSONResponse({"detail": "Access restricted to local network."}, status_code=403)
+    if not _is_loopback(client_ip) and request.url.scheme != "https":
+        return JSONResponse({"detail": "HTTPS required for LAN access."}, status_code=403)
 
+    is_https = request.url.scheme == "https"
     has_valid_auth = (
         _verify_session(request.cookies.get(SESSION_COOKIE_NAME))
         or _verify_bearer_or_header(request.headers)
     )
     sec_fetch = (request.headers.get("sec-fetch-site") or "").strip().lower()
 
-    # On LAN clients, require explicit session cookie or Bearer header (never URL tokens)
-    if not has_valid_auth:
-        if ALLOW_LAN_ACCESS and not _is_loopback(client_ip):
-            return JSONResponse(
-                {"detail": "Authentication required for LAN access. Authenticate via POST /api/auth/login or Authorization header."},
-                status_code=401,
-            )
-        if not _is_loopback(client_ip):
-            return JSONResponse({"detail": "Unauthorized host."}, status_code=403)
+    # Unauthenticated LAN clients get the secure sign-in/pairing UI with 401 status (no dashboard data exposed!)
+    if not has_valid_auth and not _is_loopback(client_ip):
+        login_path = STATIC_DIR / "login.html"
+        if login_path.exists():
+            return HTMLResponse(content=login_path.read_text(encoding="utf-8"), status_code=401)
+        return JSONResponse({"detail": "Authentication required for LAN access."}, status_code=401)
 
     with open(STATIC_DIR / "index.html", "r", encoding="utf-8") as f:
         html_resp = HTMLResponse(content=f.read())
@@ -422,12 +622,11 @@ async def analyze_image_endpoint(req: ImageAnalysisRequest):
     if result.get("action"):
         threadsafe_broadcast({"type": "action_execution", "action": result["action"]})
 
-    # Speak teacher narration if present, else fall back to sanitized reply
+    # Speak full teacher narration or full step analysis cleanly (no arbitrary truncation)
     spoken = result.get("spoken") or result["reply"]
-    if not result.get("spoken") and len(spoken) > 360:
-        spoken = spoken[:350].rsplit(".", 1)[0] + ". Full step-by-step analysis is displayed on screen."
     context_engine.record_ultron_speech(spoken)
-    speaker.speak(spoken, block=False)
+    utt_id = speaker.speak(spoken, block=False)
+    result["utterance_id"] = utt_id
     return result
 
 
@@ -452,10 +651,9 @@ async def analyze_camera_snapshot_endpoint(req: CameraSnapshotRequest):
         threadsafe_broadcast({"type": "action_execution", "action": result["action"]})
 
     spoken = result.get("spoken") or result["reply"]
-    if not result.get("spoken") and len(spoken) > 360:
-        spoken = spoken[:350].rsplit(".", 1)[0] + ". Full analysis is shown on your screen."
     context_engine.record_ultron_speech(spoken)
-    speaker.speak(spoken, block=False)
+    utt_id = speaker.speak(spoken, block=False)
+    result["utterance_id"] = utt_id
     return result
 
 
@@ -465,8 +663,13 @@ class ChatRequest(BaseModel):
 
 @app.post("/api/voice/interrupt", dependencies=[Depends(require_auth)])
 async def interrupt_voice_endpoint():
-    speaker.interrupt()
-    return {"status": "interrupted"}
+    min_id = speaker.interrupt()
+    return {"status": "interrupted", "min_utterance_id": min_id}
+
+
+@app.get("/api/voice/diagnostics", dependencies=[Depends(require_auth)])
+async def voice_diagnostics_endpoint():
+    return speaker.get_diagnostics()
 
 
 @app.post("/api/chat", dependencies=[Depends(require_auth)])
@@ -491,12 +694,132 @@ async def chat_endpoint(req: ChatRequest):
 
     result["mode_state"] = brain.mode_manager.get_state()
 
-    # Speak teacher narration when present (so solutions read warmly like a tutor), else full reply
+    # Speak teacher narration when present, else full response completely across paragraphs
     spoken_text = result.get("spoken") or result["reply"]
     context_engine.record_ultron_speech(spoken_text)
-    speaker.speak(spoken_text, block=False)
+    utt_id = speaker.speak(spoken_text, block=False)
+    result["utterance_id"] = utt_id
 
     return result
+
+
+@app.post("/api/chat/stream", dependencies=[Depends(require_auth)])
+async def chat_stream_endpoint(req: ChatRequest):
+    """Streams LLM text deltas while incrementally feeding complete sentences into TTS."""
+    speaker.interrupt()
+    context_engine.record_user_message(req.message)
+    v_state = vision.get_state()
+    a_state = activity.get_state()
+
+    loop = asyncio.get_running_loop()
+    ev_queue: "asyncio.Queue[Optional[Dict[str, Any]]]" = asyncio.Queue()
+    utt_id = speaker.begin_streaming_utterance()
+    cancel_flag = threading.Event()
+
+    def _producer():
+        speech_buf = ""
+        full_raw = ""
+        defer_speech = False
+        held_for_leading_tag = True
+
+        try:
+            for ev in brain.generate_chat_response_stream(
+                user_message=req.message,
+                vision_state=v_state,
+                activity_state=a_state,
+            ):
+                if cancel_flag.is_set():
+                    speaker.interrupt()
+                    return
+
+                if ev["type"] == "token":
+                    tok = ev["text"]
+                    full_raw += tok
+                    speech_buf += tok
+
+                    # Forward raw delta only once leading [[ACTION:...]] tag (if any) finishes
+                    if held_for_leading_tag:
+                        stripped = full_raw.lstrip()
+                        if stripped.startswith("[["):
+                            if "]]" in stripped:
+                                held_for_leading_tag = False
+                                speech_buf = re.sub(r"^\s*\[\[[^\]]+\]\]\s*", "", full_raw)
+                        elif len(stripped) >= 3 or (stripped and not stripped.startswith("[")):
+                            held_for_leading_tag = False
+
+                    if not held_for_leading_tag:
+                        # Defer incremental TTS if math steps / LaTeX / teacher tag detected
+                        if not defer_speech and re.search(r"(\$\$|\[\[SOL\]\]|\[\[TEACHER_VOICE|Step\s*1\b|```)", full_raw):
+                            defer_speech = True
+
+                        if not defer_speech:
+                            # Hold back partial trailing [[... tag fragments
+                            safe_part = speech_buf
+                            if "[[" in safe_part and "]]" not in safe_part.split("[[")[-1]:
+                                safe_part = safe_part[:safe_part.rfind("[[")]
+                            # Flush complete paragraphs or sentences cleanly
+                            while "\n\n" in safe_part:
+                                para, rest = safe_part.split("\n\n", 1)
+                                if para.strip():
+                                    speaker.feed_streaming_chunk(utt_id, para.strip(), paragraph_end=True)
+                                consumed = len(para) + 2
+                                speech_buf = speech_buf[consumed:]
+                                safe_part = rest
+
+                            sent_matches = list(re.finditer(r"[.!?]\s+", safe_part))
+                            if sent_matches:
+                                split_idx = sent_matches[-1].end()
+                                complete_block = safe_part[:split_idx].strip()
+                                if complete_block:
+                                    speaker.feed_streaming_chunk(utt_id, complete_block, paragraph_end=False)
+                                speech_buf = speech_buf[split_idx:]
+
+                    loop.call_soon_threadsafe(
+                        ev_queue.put_nowait,
+                        {"type": "delta", "text": tok, "first_token_ms": ev.get("first_token_ms")},
+                    )
+
+                elif ev["type"] == "done":
+                    result = ev["result"]
+                    if result.get("action"):
+                        threadsafe_broadcast({"type": "action_execution", "action": result["action"]})
+                    result["mode_state"] = brain.mode_manager.get_state()
+                    spoken_text = result.get("spoken") or result["reply"]
+                    context_engine.record_ultron_speech(spoken_text)
+
+                    if utt_id:
+                        if defer_speech or not full_raw:
+                            # Deterministic fast-path or buffered math/teacher-voice narration
+                            speaker.feed_streaming_chunk(utt_id, spoken_text, paragraph_end=True)
+                        elif speech_buf.strip():
+                            rem = re.sub(r"\[\[TEACHER_VOICE:[\s\S]*?\]\]", "", speech_buf).strip()
+                            if rem:
+                                speaker.feed_streaming_chunk(utt_id, rem, paragraph_end=True)
+                        speaker.finish_streaming_utterance(utt_id)
+
+                    result["utterance_id"] = utt_id
+                    loop.call_soon_threadsafe(ev_queue.put_nowait, {"type": "done", **result})
+        except Exception as e:
+            speaker.finish_streaming_utterance(utt_id)
+            loop.call_soon_threadsafe(ev_queue.put_nowait, {"type": "error", "error": str(e)})
+        finally:
+            loop.call_soon_threadsafe(ev_queue.put_nowait, None)
+
+    threading.Thread(target=_producer, daemon=True).start()
+
+    async def ndjson_generator():
+        try:
+            while True:
+                item = await ev_queue.get()
+                if item is None:
+                    break
+                yield json.dumps(item) + "\n"
+        except asyncio.CancelledError:
+            cancel_flag.set()
+            speaker.interrupt()
+            raise
+
+    return StreamingResponse(ndjson_generator(), media_type="application/x-ndjson")
 
 
 class TimerControlRequest(BaseModel):
@@ -554,7 +877,11 @@ async def audio_target_endpoint(req: AudioTargetRequest):
 
 
 @app.get("/api/status", dependencies=[Depends(require_auth)])
-async def status_endpoint():
+async def status_endpoint(request: Request):
+    client_ip = request.client.host if request.client else None
+    lan_ips = get_local_lan_ips() if ALLOW_LAN_ACCESS else []
+    hostnames = get_local_hostnames() if ALLOW_LAN_ACCESS else []
+    mdns_host = next((h for h in hostnames if h.endswith(".local")), "")
     return {
         "vision": vision.get_state(),
         "activity": activity.get_state(),
@@ -565,6 +892,14 @@ async def status_endpoint():
         "voice_alerts_enabled": guardian.voice_alerts_enabled,
         "current_voice": speaker.voice,
         "audio_target": speaker.output_target,
+        "network": {
+            "lan_access_enabled": ALLOW_LAN_ACCESS,
+            "is_loopback_client": _is_loopback(client_ip),
+            "lan_urls": [f"https://{ip}:8443" for ip in lan_ips],
+            "hostname_url": f"https://{mdns_host}:8443" if mdns_host else "",
+            "localhost_url": "https://localhost:8443",
+            "ca_cert_available": SSL_CA_CERT_PATH.exists(),
+        },
     }
 
 
@@ -575,6 +910,13 @@ async def tools_endpoint():
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
+    client_ip = ws.client.host if ws.client else None
+    if not _is_authorized_network_ip(client_ip):
+        await ws.close(code=1008)
+        return
+    if not _is_loopback(client_ip) and ws.url.scheme not in ("wss", "https"):
+        await ws.close(code=1008)
+        return
     try:
         _validate_host_and_origin(ws.headers, allow_cross_origin_nav=False)
     except HTTPException:

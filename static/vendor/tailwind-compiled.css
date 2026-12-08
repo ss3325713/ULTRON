@@ -399,3 +399,9 @@ img, video { max-width: 100%; height: auto; }
   .lg\:col-span-8 { grid-column: span 8 / span 8; }
   .lg\:grid-cols-12 { grid-template-columns: repeat(12, minmax(0px, 1fr)); }
 }
+
+.p-6 { padding: 1.5rem; }
+.mb-1\.5 { margin-bottom: 0.375rem; }
+.ml-auto { margin-left: auto; }
+.break-all { word-break: break-all; }
+.space-y-5 > :not([hidden]) ~ :not([hidden]) { --tw-space-y-reverse: 0; margin-top: calc(1.25rem * calc(1 - var(--tw-space-y-reverse))); margin-bottom: calc(1.25rem * var(--tw-space-y-reverse)); }
