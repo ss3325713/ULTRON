@@ -1,0 +1,986 @@
+"""ULTRON Study Space Database Repository & Additive Migration Manager.
+
+Phase 1 strictly covers:
+- Idempotent additive SQLite migrations (versioned via PRAGMA user_version)
+- Pre-migration backup & integrity verification hooks
+- Durable dual-timer checkpoint persistence (Countdown + Stopwatch slots)
+- Idempotent study session recording (`commit_id` unique constraint)
+- Overlap-aware interval-merge analytics policy (preserves individual timer rows
+  while merging overlapping [start_time, end_time] windows for daily active totals)
+- CRUD persistence for subjects, topics, tasks/backlog, planner blocks,
+  revision journal, background metadata/preferences, goals, rollups, and achievements.
+"""
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import json
+import sqlite3
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+from config import DATA_DIR
+from memory.db import MemoryDB
+
+STUDY_SCHEMA_VERSION = 1
+
+DEFAULT_STUDY_PREFS: Dict[str, Any] = {
+    "active_background_id": "builtin_library_lamp",
+    "bg_fit": "cover",
+    "bg_pos_x": 50,
+    "bg_pos_y": 50,
+    "bg_brightness": 0.75,
+    "bg_overlay_opacity": 0.55,
+    "pomodoro_work_min": 25,
+    "pomodoro_short_break_min": 5,
+    "pomodoro_long_break_min": 15,
+    "pomodoro_rounds": 4,
+    "daily_goal_min": 120,
+    "ambient_sound": "none",
+    "ambient_volume": 0.35,
+}
+
+BUILTIN_BACKGROUNDS: List[Dict[str, Any]] = [
+    {
+        "id": "builtin_library_lamp",
+        "label": "Candlelit Library Desk",
+        "kind": "builtin",
+        "stored_filename": "builtin_library_lamp.svg",
+        "mime_type": "image/svg+xml",
+        "width": 1920,
+        "height": 1080,
+    },
+    {
+        "id": "builtin_rain_study",
+        "label": "Rainy Conservatory",
+        "kind": "builtin",
+        "stored_filename": "builtin_rain_study.svg",
+        "mime_type": "image/svg+xml",
+        "width": 1920,
+        "height": 1080,
+    },
+    {
+        "id": "builtin_charcoal_desk",
+        "label": "Minimal Charcoal Paper",
+        "kind": "builtin",
+        "stored_filename": "builtin_charcoal_desk.svg",
+        "mime_type": "image/svg+xml",
+        "width": 1920,
+        "height": 1080,
+    },
+]
+
+ACHIEVEMENTS_CATALOG: List[Dict[str, Any]] = [
+    {
+        "code": "first_session",
+        "title": "First Ink on Paper",
+        "description": "Complete and record your first focused study session.",
+        "category": "milestone",
+        "threshold": 1.0,
+    },
+    {
+        "code": "pomodoro_four",
+        "title": "Four-Candle Cycle",
+        "description": "Complete 4 Pomodoro work intervals.",
+        "category": "focus",
+        "threshold": 4.0,
+    },
+    {
+        "code": "deep_hour",
+        "title": "Sixty Unbroken Minutes",
+        "description": "Accumulate 60 merged active minutes in a single day.",
+        "category": "endurance",
+        "threshold": 60.0,
+    },
+    {
+        "code": "streak_3",
+        "title": "Steady Lantern (3 Days)",
+        "description": "Meet your daily study goal 3 consecutive days.",
+        "category": "streak",
+        "threshold": 3.0,
+    },
+    {
+        "code": "streak_7",
+        "title": "Scholar's Week (7 Days)",
+        "description": "Meet your daily study goal 7 consecutive days.",
+        "category": "streak",
+        "threshold": 7.0,
+    },
+    {
+        "code": "journal_five",
+        "title": "Reflective Chronicler",
+        "description": "Write 5 entries in your Revision Journal.",
+        "category": "reflection",
+        "threshold": 5.0,
+    },
+]
+
+
+def compute_merged_interval_minutes(intervals: List[Tuple[float, float]]) -> float:
+    """Computes total active minutes as the union of potentially overlapping intervals.
+
+    Preserves accuracy when Countdown and Stopwatch run simultaneously so overlapping
+    wall-clock windows are counted once in daily totals while raw sessions stay intact.
+    """
+    valid: List[Tuple[float, float]] = []
+    for start_ts, end_ts in intervals:
+        try:
+            s = float(start_ts)
+            e = float(end_ts)
+        except (TypeError, ValueError):
+            continue
+        if s <= 0 or e <= s:
+            continue
+        valid.append((s, e))
+
+    if not valid:
+        return 0.0
+
+    valid.sort(key=lambda pair: (pair[0], pair[1]))
+    merged_sec = 0.0
+    cur_start, cur_end = valid[0]
+    for s, e in valid[1:]:
+        if s <= cur_end:
+            if e > cur_end:
+                cur_end = e
+        else:
+            merged_sec += cur_end - cur_start
+            cur_start, cur_end = s, e
+    merged_sec += cur_end - cur_start
+    return round(merged_sec / 60.0, 2)
+
+
+def local_day_key(ts: Optional[float] = None) -> str:
+    """Formats a timestamp into local YYYY-MM-DD day key cleanly."""
+    val = time.time() if ts is None else float(ts)
+    return datetime.fromtimestamp(val).strftime("%Y-%m-%d")
+
+
+class StudyRepository:
+    """Database repository for ULTRON Study Space backed by MemoryDB SQLite."""
+
+    def __init__(self, db: Optional[MemoryDB] = None, auto_migrate: bool = True):
+        self.db = db or MemoryDB()
+        if auto_migrate:
+            self.apply_migrations()
+
+    @contextmanager
+    def _connect(self):
+        conn = self.db._get_connection()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+        rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+        return {r["name"] for r in rows}
+
+    def _ensure_column(self, conn: sqlite3.Connection, table: str, column: str, definition: str):
+        cols = self._table_columns(conn, table)
+        if column not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+    def apply_migrations(self) -> Dict[str, Any]:
+        """Idempotently creates Study Space tables, additive columns, indexes, and seeds."""
+        with self._connect() as conn:
+            # 1. Parent catalog tables first (so foreign keys resolve cleanly)
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS study_subjects (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    color_hex TEXT NOT NULL DEFAULT '#d99b43',
+                    icon TEXT NOT NULL DEFAULT 'book',
+                    target_weekly_min INTEGER NOT NULL DEFAULT 300,
+                    archived INTEGER NOT NULL DEFAULT 0,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS study_tasks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    subject_id INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL,
+                    topic_text TEXT NOT NULL DEFAULT '',
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'backlog',
+                    priority INTEGER NOT NULL DEFAULT 2,
+                    estimated_pomodoros INTEGER NOT NULL DEFAULT 1,
+                    completed_pomodoros INTEGER NOT NULL DEFAULT 0,
+                    due_date TEXT NOT NULL DEFAULT '',
+                    scheduled_date TEXT NOT NULL DEFAULT '',
+                    position INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    completed_at REAL
+                );
+
+                CREATE TABLE IF NOT EXISTS study_plan_blocks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    plan_date TEXT NOT NULL,
+                    subject_id INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL,
+                    task_id INTEGER REFERENCES study_tasks(id) ON DELETE CASCADE,
+                    title TEXT NOT NULL,
+                    start_hhmm TEXT NOT NULL,
+                    duration_min INTEGER NOT NULL DEFAULT 25,
+                    status TEXT NOT NULL DEFAULT 'scheduled',
+                    created_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS study_timer_state (
+                    slot TEXT PRIMARY KEY,
+                    status TEXT NOT NULL DEFAULT 'idle',
+                    preset_key TEXT NOT NULL DEFAULT 'pomodoro_25_5',
+                    phase TEXT NOT NULL DEFAULT 'work',
+                    cycle_index INTEGER NOT NULL DEFAULT 1,
+                    target_cycles INTEGER NOT NULL DEFAULT 4,
+                    work_sec INTEGER NOT NULL DEFAULT 1500,
+                    short_break_sec INTEGER NOT NULL DEFAULT 300,
+                    long_break_sec INTEGER NOT NULL DEFAULT 900,
+                    duration_sec INTEGER NOT NULL DEFAULT 1500,
+                    accumulated_sec REAL NOT NULL DEFAULT 0.0,
+                    last_resumed_epoch REAL NOT NULL DEFAULT 0.0,
+                    clock_valid INTEGER NOT NULL DEFAULT 1,
+                    subject TEXT NOT NULL DEFAULT 'Core Learning',
+                    subject_id INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL,
+                    topic_text TEXT NOT NULL DEFAULT '',
+                    task_id INTEGER REFERENCES study_tasks(id) ON DELETE SET NULL,
+                    active_commit_id TEXT NOT NULL DEFAULT '',
+                    laps_json TEXT NOT NULL DEFAULT '[]',
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS study_backgrounds (
+                    id TEXT PRIMARY KEY,
+                    label TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    stored_filename TEXT NOT NULL,
+                    mime_type TEXT NOT NULL,
+                    width INTEGER NOT NULL DEFAULT 0,
+                    height INTEGER NOT NULL DEFAULT 0,
+                    size_bytes INTEGER NOT NULL DEFAULT 0,
+                    sha256 TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS study_goals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scope TEXT NOT NULL DEFAULT 'daily',
+                    subject_id INTEGER REFERENCES study_subjects(id) ON DELETE CASCADE,
+                    target_minutes INTEGER NOT NULL DEFAULT 120,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS daily_study_rollups (
+                    day_key TEXT PRIMARY KEY,
+                    countdown_minutes REAL NOT NULL DEFAULT 0.0,
+                    stopwatch_minutes REAL NOT NULL DEFAULT 0.0,
+                    merged_active_minutes REAL NOT NULL DEFAULT 0.0,
+                    sessions_count INTEGER NOT NULL DEFAULT 0,
+                    pomodoros_count INTEGER NOT NULL DEFAULT 0,
+                    goal_met INTEGER NOT NULL DEFAULT 0,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS achievements (
+                    code TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    threshold REAL NOT NULL DEFAULT 1.0,
+                    progress_value REAL NOT NULL DEFAULT 0.0,
+                    unlocked_at REAL
+                );
+
+                CREATE TABLE IF NOT EXISTS study_room_state (
+                    room_id TEXT PRIMARY KEY,
+                    host_label TEXT NOT NULL DEFAULT 'Solo Study Desk',
+                    ambient_theme TEXT NOT NULL DEFAULT 'library_lamp',
+                    active_participants_json TEXT NOT NULL DEFAULT '[]',
+                    updated_at REAL NOT NULL
+                );
+                """
+            )
+
+            # 2. Additive column upgrades on existing ULTRON tables
+            self._ensure_column(conn, "study_sessions", "commit_id", "TEXT")
+            self._ensure_column(conn, "study_sessions", "timer_mode", "TEXT DEFAULT 'countdown'")
+            self._ensure_column(conn, "study_sessions", "pomodoro_phase", "TEXT DEFAULT 'work'")
+            self._ensure_column(conn, "study_sessions", "pomodoro_cycle", "INTEGER DEFAULT 0")
+            self._ensure_column(
+                conn, "study_sessions", "subject_id", "INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL"
+            )
+            self._ensure_column(conn, "study_sessions", "topic_text", "TEXT DEFAULT ''")
+            self._ensure_column(
+                conn, "study_sessions", "task_id", "INTEGER REFERENCES study_tasks(id) ON DELETE SET NULL"
+            )
+            self._ensure_column(conn, "study_sessions", "paused_total_sec", "REAL DEFAULT 0.0")
+            self._ensure_column(conn, "study_sessions", "completed", "INTEGER DEFAULT 1")
+
+            self._ensure_column(
+                conn, "study_topics", "subject_id", "INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL"
+            )
+            self._ensure_column(conn, "study_topics", "target_minutes", "INTEGER DEFAULT 120")
+            self._ensure_column(conn, "study_topics", "priority", "INTEGER DEFAULT 2")
+
+            self._ensure_column(
+                conn, "cornell_notes", "subject_id", "INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL"
+            )
+            self._ensure_column(
+                conn, "cornell_notes", "session_id", "INTEGER REFERENCES study_sessions(id) ON DELETE SET NULL"
+            )
+            self._ensure_column(conn, "cornell_notes", "updated_at", "REAL DEFAULT 0.0")
+
+            # 3. Child tables referencing study_sessions / cornell_notes
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS revision_journal (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    subject_id INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL,
+                    topic_text TEXT NOT NULL DEFAULT '',
+                    session_id INTEGER REFERENCES study_sessions(id) ON DELETE SET NULL,
+                    cornell_note_id INTEGER REFERENCES cornell_notes(id) ON DELETE SET NULL,
+                    entry_date TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    key_takeaways TEXT NOT NULL DEFAULT '',
+                    mistakes_or_gaps TEXT NOT NULL DEFAULT '',
+                    confidence INTEGER NOT NULL DEFAULT 3,
+                    next_revision_at REAL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_study_sessions_commit_id
+                    ON study_sessions(commit_id) WHERE commit_id IS NOT NULL;
+                CREATE INDEX IF NOT EXISTS idx_study_sessions_start_time
+                    ON study_sessions(start_time DESC);
+                CREATE INDEX IF NOT EXISTS idx_study_tasks_status_date
+                    ON study_tasks(status, scheduled_date);
+                CREATE INDEX IF NOT EXISTS idx_study_plan_date
+                    ON study_plan_blocks(plan_date, start_hhmm);
+                CREATE INDEX IF NOT EXISTS idx_revision_journal_date
+                    ON revision_journal(entry_date DESC);
+                """
+            )
+
+            # 4. Safe idempotent seeding (INSERT OR IGNORE; never overwrites user rows)
+            now = time.time()
+            conn.execute(
+                """INSERT OR IGNORE INTO study_timer_state
+                   (slot, status, preset_key, phase, duration_sec, work_sec, short_break_sec, long_break_sec, target_cycles, updated_at)
+                   VALUES ('countdown', 'idle', 'pomodoro_25_5', 'work', 1500, 1500, 300, 900, 4, ?)""",
+                (now,),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO study_timer_state
+                   (slot, status, preset_key, phase, duration_sec, updated_at)
+                   VALUES ('stopwatch', 'idle', 'stopwatch', 'stopwatch', 0, ?)""",
+                (now,),
+            )
+            for bg in BUILTIN_BACKGROUNDS:
+                conn.execute(
+                    """INSERT OR IGNORE INTO study_backgrounds
+                       (id, label, kind, stored_filename, mime_type, width, height, size_bytes, sha256, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', ?)""",
+                    (bg["id"], bg["label"], bg["kind"], bg["stored_filename"], bg["mime_type"], bg["width"], bg["height"], now),
+                )
+            for ach in ACHIEVEMENTS_CATALOG:
+                conn.execute(
+                    """INSERT OR IGNORE INTO achievements
+                       (code, title, description, category, threshold, progress_value, unlocked_at)
+                       VALUES (?, ?, ?, ?, ?, 0.0, NULL)""",
+                    (ach["code"], ach["title"], ach["description"], ach["category"], ach["threshold"]),
+                )
+            existing_goal = conn.execute(
+                "SELECT id FROM study_goals WHERE scope = 'daily' AND subject_id IS NULL LIMIT 1"
+            ).fetchone()
+            if not existing_goal:
+                conn.execute(
+                    "INSERT INTO study_goals (scope, subject_id, target_minutes, active, created_at) VALUES ('daily', NULL, 120, 1, ?)",
+                    (now,),
+                )
+
+            cur_ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            if cur_ver < STUDY_SCHEMA_VERSION:
+                conn.execute(f"PRAGMA user_version = {STUDY_SCHEMA_VERSION}")
+
+        # Seed default prefs without clobbering existing user settings
+        if self.db.get_habit("study_space_prefs") is None:
+            self.db.set_habit("study_space_prefs", dict(DEFAULT_STUDY_PREFS))
+
+        # Backfill daily rollups from existing study_sessions safely if empty
+        self.recompute_all_daily_rollups()
+        return self.db.verify_integrity()
+
+    # ==========================================================
+    # PREFERENCES & BACKUP HELPERS
+    # ==========================================================
+    def get_prefs(self) -> Dict[str, Any]:
+        saved = self.db.get_habit("study_space_prefs", {})
+        merged = dict(DEFAULT_STUDY_PREFS)
+        if isinstance(saved, dict):
+            merged.update(saved)
+        return merged
+
+    def update_prefs(self, updates: Dict[str, Any]) -> Dict[str, Any]:
+        prefs = self.get_prefs()
+        prefs.update(updates)
+        self.db.set_habit("study_space_prefs", prefs)
+        return prefs
+
+    def reset_background_prefs(self) -> Dict[str, Any]:
+        return self.update_prefs(
+            {
+                "active_background_id": DEFAULT_STUDY_PREFS["active_background_id"],
+                "bg_fit": DEFAULT_STUDY_PREFS["bg_fit"],
+                "bg_pos_x": DEFAULT_STUDY_PREFS["bg_pos_x"],
+                "bg_pos_y": DEFAULT_STUDY_PREFS["bg_pos_y"],
+                "bg_brightness": DEFAULT_STUDY_PREFS["bg_brightness"],
+                "bg_overlay_opacity": DEFAULT_STUDY_PREFS["bg_overlay_opacity"],
+            }
+        )
+
+    # ==========================================================
+    # DURABLE DUAL-TIMER CHECKPOINTS
+    # ==========================================================
+    def get_timer_state(self, slot: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM study_timer_state WHERE slot = ?", (slot,)).fetchone()
+            if not row:
+                return None
+            out = dict(row)
+            try:
+                out["laps"] = json.loads(out.pop("laps_json", "[]") or "[]")
+            except Exception:
+                out["laps"] = []
+            return out
+
+    def save_timer_state(self, slot: str, state: Dict[str, Any]) -> Dict[str, Any]:
+        laps_json = json.dumps(state.get("laps", []))
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute(
+                """UPDATE study_timer_state
+                   SET status = ?, preset_key = ?, phase = ?, cycle_index = ?, target_cycles = ?,
+                       work_sec = ?, short_break_sec = ?, long_break_sec = ?, duration_sec = ?,
+                       accumulated_sec = ?, last_resumed_epoch = ?, clock_valid = ?,
+                       subject = ?, subject_id = ?, topic_text = ?, task_id = ?,
+                       active_commit_id = ?, laps_json = ?, updated_at = ?
+                   WHERE slot = ?""",
+                (
+                    state.get("status", "idle"),
+                    state.get("preset_key", "pomodoro_25_5" if slot == "countdown" else "stopwatch"),
+                    state.get("phase", "work" if slot == "countdown" else "stopwatch"),
+                    int(state.get("cycle_index", 1)),
+                    int(state.get("target_cycles", 4)),
+                    int(state.get("work_sec", 1500)),
+                    int(state.get("short_break_sec", 300)),
+                    int(state.get("long_break_sec", 900)),
+                    int(state.get("duration_sec", 1500)),
+                    float(state.get("accumulated_sec", 0.0)),
+                    float(state.get("last_resumed_epoch", 0.0)),
+                    1 if state.get("clock_valid", True) else 0,
+                    str(state.get("subject", "Core Learning")),
+                    state.get("subject_id"),
+                    str(state.get("topic_text", "")),
+                    state.get("task_id"),
+                    str(state.get("active_commit_id", "")),
+                    laps_json,
+                    now,
+                    slot,
+                ),
+            )
+        return self.get_timer_state(slot) or {}
+
+    # ==========================================================
+    # IDEMPOTENT SESSION RECORDING & OVERLAP-SAFE ANALYTICS
+    # ==========================================================
+    def record_session(
+        self,
+        *,
+        commit_id: str,
+        start_time: float,
+        end_time: float,
+        subject: str,
+        timer_mode: str = "countdown",
+        pomodoro_phase: str = "work",
+        pomodoro_cycle: int = 0,
+        target_minutes: int = 25,
+        focus_score: float = 100.0,
+        distraction_count: int = 0,
+        paused_total_sec: float = 0.0,
+        completed: bool = True,
+        subject_id: Optional[int] = None,
+        topic_text: str = "",
+        task_id: Optional[int] = None,
+        notes: str = "",
+    ) -> Dict[str, Any]:
+        """Records a study session idempotently using unique `commit_id`."""
+        clean_commit = (commit_id or "").strip()
+        if not clean_commit:
+            raise ValueError("commit_id is required for idempotent session recording")
+
+        start_ts = max(0.0, float(start_time))
+        end_ts = max(start_ts, float(end_time))
+        actual_min = round(max(0.0, (end_ts - start_ts) - max(0.0, float(paused_total_sec))) / 60.0, 2)
+        if actual_min == 0.0 and end_ts > start_ts:
+            actual_min = round((end_ts - start_ts) / 60.0, 2)
+
+        t_mode = timer_mode if timer_mode in ("countdown", "stopwatch") else "countdown"
+
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM study_sessions WHERE commit_id = ?", (clean_commit,)
+            ).fetchone()
+            if existing:
+                return {"duplicate": True, "session": dict(existing)}
+
+            try:
+                cur = conn.execute(
+                    """INSERT INTO study_sessions
+                       (start_time, end_time, subject, target_minutes, actual_minutes,
+                        focus_score, distraction_count, notes, commit_id, timer_mode,
+                        pomodoro_phase, pomodoro_cycle, subject_id, topic_text, task_id,
+                        paused_total_sec, completed)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        start_ts,
+                        end_ts,
+                        subject.strip() or "Core Learning",
+                        int(target_minutes),
+                        actual_min,
+                        float(focus_score),
+                        int(distraction_count),
+                        notes,
+                        clean_commit,
+                        t_mode,
+                        pomodoro_phase,
+                        int(pomodoro_cycle),
+                        subject_id,
+                        topic_text.strip(),
+                        task_id,
+                        float(paused_total_sec),
+                        1 if completed else 0,
+                    ),
+                )
+                row_id = cur.lastrowid
+                if completed and task_id and t_mode == "countdown" and pomodoro_phase == "work":
+                    conn.execute(
+                        "UPDATE study_tasks SET completed_pomodoros = completed_pomodoros + 1 WHERE id = ?",
+                        (task_id,),
+                    )
+            except sqlite3.IntegrityError:
+                row = conn.execute(
+                    "SELECT * FROM study_sessions WHERE commit_id = ?", (clean_commit,)
+                ).fetchone()
+                return {"duplicate": True, "session": dict(row) if row else None}
+
+            inserted = conn.execute("SELECT * FROM study_sessions WHERE id = ?", (row_id,)).fetchone()
+
+        day_k = local_day_key(end_ts or time.time())
+        self.recompute_daily_rollup(day_k)
+        self.evaluate_achievements()
+        return {"duplicate": False, "session": dict(inserted)}
+
+    def list_sessions(self, day_key: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            if day_key:
+                rows = conn.execute(
+                    """SELECT * FROM study_sessions
+                       WHERE date(end_time, 'unixepoch', 'localtime') = ?
+                       ORDER BY start_time DESC LIMIT ?""",
+                    (day_key, int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM study_sessions ORDER BY start_time DESC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def recompute_daily_rollup(self, day_key: str) -> Dict[str, Any]:
+        """Recomputes countdown, stopwatch, and union-merged active minutes for `day_key`."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT start_time, end_time, actual_minutes, timer_mode, pomodoro_phase, completed
+                   FROM study_sessions
+                   WHERE date(COALESCE(end_time, start_time), 'unixepoch', 'localtime') = ?""",
+                (day_key,),
+            ).fetchall()
+
+            goal_row = conn.execute(
+                "SELECT target_minutes FROM study_goals WHERE scope = 'daily' AND subject_id IS NULL AND active = 1 ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            daily_target = float(goal_row["target_minutes"]) if goal_row else 120.0
+
+            countdown_min = 0.0
+            stopwatch_min = 0.0
+            pomodoros = 0
+            intervals: List[Tuple[float, float]] = []
+
+            for r in rows:
+                t_mode = (r["timer_mode"] or "countdown").lower()
+                mins = max(0.0, float(r["actual_minutes"] or 0.0))
+                if t_mode == "stopwatch":
+                    stopwatch_min += mins
+                else:
+                    countdown_min += mins
+                    if (r["pomodoro_phase"] or "work") == "work" and int(r["completed"] if r["completed"] is not None else 1) == 1:
+                        pomodoros += 1
+
+                s_ts = r["start_time"]
+                e_ts = r["end_time"]
+                if s_ts and e_ts and float(e_ts) > float(s_ts):
+                    intervals.append((float(s_ts), float(e_ts)))
+                elif mins > 0 and e_ts:
+                    intervals.append((float(e_ts) - mins * 60.0, float(e_ts)))
+
+            merged_min = compute_merged_interval_minutes(intervals)
+            if merged_min == 0.0 and (countdown_min + stopwatch_min) > 0:
+                merged_min = round(max(countdown_min, stopwatch_min), 2)
+
+            goal_met = 1 if merged_min >= daily_target else 0
+            now = time.time()
+            conn.execute(
+                """INSERT INTO daily_study_rollups
+                   (day_key, countdown_minutes, stopwatch_minutes, merged_active_minutes, sessions_count, pomodoros_count, goal_met, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(day_key) DO UPDATE SET
+                       countdown_minutes = excluded.countdown_minutes,
+                       stopwatch_minutes = excluded.stopwatch_minutes,
+                       merged_active_minutes = excluded.merged_active_minutes,
+                       sessions_count = excluded.sessions_count,
+                       pomodoros_count = excluded.pomodoros_count,
+                       goal_met = excluded.goal_met,
+                       updated_at = excluded.updated_at""",
+                (day_key, round(countdown_min, 2), round(stopwatch_min, 2), merged_min, len(rows), pomodoros, goal_met, now),
+            )
+            row = conn.execute("SELECT * FROM daily_study_rollups WHERE day_key = ?", (day_key,)).fetchone()
+            return dict(row)
+
+    def recompute_all_daily_rollups(self) -> int:
+        with self._connect() as conn:
+            days = [
+                r["dk"]
+                for r in conn.execute(
+                    """SELECT DISTINCT date(COALESCE(end_time, start_time), 'unixepoch', 'localtime') as dk
+                       FROM study_sessions WHERE COALESCE(end_time, start_time) IS NOT NULL"""
+                ).fetchall()
+                if r["dk"]
+            ]
+        for dk in days:
+            self.recompute_daily_rollup(dk)
+        return len(days)
+
+    # ==========================================================
+    # SUBJECTS CRUD
+    # ==========================================================
+    def list_subjects(self, include_archived: bool = False) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            if include_archived:
+                rows = conn.execute("SELECT * FROM study_subjects ORDER BY sort_order ASC, name ASC").fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM study_subjects WHERE archived = 0 ORDER BY sort_order ASC, name ASC").fetchall()
+            return [dict(r) for r in rows]
+
+    def create_subject(self, name: str, color_hex: str = "#d99b43", icon: str = "book", target_weekly_min: int = 300) -> Dict[str, Any]:
+        clean = name.strip()
+        if not clean:
+            raise ValueError("Subject name is required")
+        now = time.time()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """INSERT INTO study_subjects (name, color_hex, icon, target_weekly_min, archived, created_at)
+                   VALUES (?, ?, ?, ?, 0, ?)""",
+                (clean, color_hex, icon, int(target_weekly_min), now),
+            )
+            row = conn.execute("SELECT * FROM study_subjects WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(row)
+
+    def update_subject(self, subject_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        allowed = {"name", "color_hex", "icon", "target_weekly_min", "archived", "sort_order"}
+        fields = [(k, updates[k]) for k in allowed if k in updates]
+        if not fields:
+            with self._connect() as conn:
+                r = conn.execute("SELECT * FROM study_subjects WHERE id = ?", (subject_id,)).fetchone()
+                return dict(r) if r else None
+        set_sql = ", ".join(f"{k} = ?" for k, _ in fields)
+        vals = [v for _, v in fields] + [subject_id]
+        with self._connect() as conn:
+            conn.execute(f"UPDATE study_subjects SET {set_sql} WHERE id = ?", vals)
+            r = conn.execute("SELECT * FROM study_subjects WHERE id = ?", (subject_id,)).fetchone()
+            return dict(r) if r else None
+
+    # ==========================================================
+    # TASKS & BACKLOG CRUD
+    # ==========================================================
+    def list_tasks(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM study_tasks WHERE status = ? ORDER BY priority ASC, position ASC, id DESC",
+                    (status,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM study_tasks ORDER BY CASE status WHEN 'in_progress' THEN 0 WHEN 'planned' THEN 1 WHEN 'backlog' THEN 2 ELSE 3 END, priority ASC, id DESC"
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def create_task(
+        self,
+        title: str,
+        subject_id: Optional[int] = None,
+        topic_text: str = "",
+        description: str = "",
+        status: str = "backlog",
+        priority: int = 2,
+        estimated_pomodoros: int = 1,
+        due_date: str = "",
+        scheduled_date: str = "",
+    ) -> Dict[str, Any]:
+        clean = title.strip()
+        if not clean:
+            raise ValueError("Task title is required")
+        now = time.time()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """INSERT INTO study_tasks
+                   (subject_id, topic_text, title, description, status, priority, estimated_pomodoros, due_date, scheduled_date, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (subject_id, topic_text.strip(), clean, description, status, int(priority), max(1, int(estimated_pomodoros)), due_date, scheduled_date, now),
+            )
+            r = conn.execute("SELECT * FROM study_tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(r)
+
+    def update_task(self, task_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        allowed = {"subject_id", "topic_text", "title", "description", "status", "priority", "estimated_pomodoros", "completed_pomodoros", "due_date", "scheduled_date", "position"}
+        fields = [(k, updates[k]) for k in allowed if k in updates]
+        if "status" in updates:
+            if updates["status"] == "done":
+                fields.append(("completed_at", time.time()))
+            else:
+                fields.append(("completed_at", None))
+        if not fields:
+            with self._connect() as conn:
+                r = conn.execute("SELECT * FROM study_tasks WHERE id = ?", (task_id,)).fetchone()
+                return dict(r) if r else None
+        set_sql = ", ".join(f"{k} = ?" for k, _ in fields)
+        vals = [v for _, v in fields] + [task_id]
+        with self._connect() as conn:
+            conn.execute(f"UPDATE study_tasks SET {set_sql} WHERE id = ?", vals)
+            r = conn.execute("SELECT * FROM study_tasks WHERE id = ?", (task_id,)).fetchone()
+            return dict(r) if r else None
+
+    def delete_task(self, task_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM study_tasks WHERE id = ?", (task_id,))
+            return cur.rowcount > 0
+
+    # ==========================================================
+    # STUDY PLANNER BLOCKS
+    # ==========================================================
+    def list_plan_blocks(self, plan_date: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            if plan_date:
+                rows = conn.execute(
+                    "SELECT * FROM study_plan_blocks WHERE plan_date = ? ORDER BY start_hhmm ASC, id ASC",
+                    (plan_date,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM study_plan_blocks ORDER BY plan_date ASC, start_hhmm ASC LIMIT 100"
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def create_plan_block(
+        self,
+        plan_date: str,
+        title: str,
+        start_hhmm: str = "09:00",
+        duration_min: int = 25,
+        subject_id: Optional[int] = None,
+        task_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        now = time.time()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """INSERT INTO study_plan_blocks (plan_date, subject_id, task_id, title, start_hhmm, duration_min, status, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?)""",
+                (plan_date, subject_id, task_id, title.strip(), start_hhmm, max(5, int(duration_min)), now),
+            )
+            r = conn.execute("SELECT * FROM study_plan_blocks WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(r)
+
+    # ==========================================================
+    # REVISION JOURNAL
+    # ==========================================================
+    def list_journal_entries(self, limit: int = 30) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM revision_journal ORDER BY entry_date DESC, id DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def create_journal_entry(
+        self,
+        summary: str,
+        subject_id: Optional[int] = None,
+        topic_text: str = "",
+        session_id: Optional[int] = None,
+        cornell_note_id: Optional[int] = None,
+        key_takeaways: str = "",
+        mistakes_or_gaps: str = "",
+        confidence: int = 3,
+        entry_date: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        clean = summary.strip()
+        if not clean:
+            raise ValueError("Journal summary is required")
+        now = time.time()
+        e_date = entry_date or local_day_key(now)
+        conf = max(1, min(5, int(confidence)))
+        with self._connect() as conn:
+            cur = conn.execute(
+                """INSERT INTO revision_journal
+                   (subject_id, topic_text, session_id, cornell_note_id, entry_date, summary, key_takeaways, mistakes_or_gaps, confidence, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (subject_id, topic_text.strip(), session_id, cornell_note_id, e_date, clean, key_takeaways, mistakes_or_gaps, conf, now, now),
+            )
+            r = conn.execute("SELECT * FROM revision_journal WHERE id = ?", (cur.lastrowid,)).fetchone()
+        self.evaluate_achievements()
+        return dict(r)
+
+    # ==========================================================
+    # BACKGROUNDS METADATA
+    # ==========================================================
+    def list_backgrounds(self) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM study_backgrounds ORDER BY CASE kind WHEN 'builtin' THEN 0 ELSE 1 END, created_at DESC"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def register_background(
+        self,
+        *,
+        bg_id: str,
+        label: str,
+        stored_filename: str,
+        mime_type: str,
+        width: int,
+        height: int,
+        size_bytes: int,
+        sha256: str,
+        kind: str = "uploaded",
+    ) -> Dict[str, Any]:
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT INTO study_backgrounds
+                   (id, label, kind, stored_filename, mime_type, width, height, size_bytes, sha256, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (bg_id, label.strip() or "Custom Wallpaper", kind, stored_filename, mime_type, int(width), int(height), int(size_bytes), sha256, now),
+            )
+            r = conn.execute("SELECT * FROM study_backgrounds WHERE id = ?", (bg_id,)).fetchone()
+            return dict(r)
+
+    def get_background(self, bg_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            r = conn.execute("SELECT * FROM study_backgrounds WHERE id = ?", (bg_id,)).fetchone()
+            return dict(r) if r else None
+
+    def delete_background(self, bg_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM study_backgrounds WHERE id = ? AND kind = 'uploaded'", (bg_id,))
+            return cur.rowcount > 0
+
+    # ==========================================================
+    # STREAKS, ROLLUPS & ACHIEVEMENTS
+    # ==========================================================
+    def get_daily_rollups(self, days: int = 30) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM daily_study_rollups ORDER BY day_key DESC LIMIT ?",
+                (int(days),),
+            ).fetchall()
+            return [dict(r) for r in reversed(rows)]
+
+    def get_streak_summary(self) -> Dict[str, Any]:
+        today = local_day_key()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT day_key, goal_met, merged_active_minutes FROM daily_study_rollups ORDER BY day_key DESC"
+            ).fetchall()
+            day_map = {r["day_key"]: dict(r) for r in rows}
+
+        # Calculate current streak allowing today to be in-progress if yesterday met goal
+        cur_streak = 0
+        cursor_dt = datetime.strptime(today, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        for offset in range(365):
+            dk = datetime.fromtimestamp(cursor_dt.timestamp() - offset * 86400, tz=timezone.utc).strftime("%Y-%m-%d")
+            info = day_map.get(dk)
+            if info and int(info["goal_met"]) == 1:
+                cur_streak += 1
+            elif offset == 0:
+                continue  # Today not yet completed doesn't break yesterday's live streak
+            else:
+                break
+
+        best_streak = cur_streak
+        running = 0
+        for dk in sorted(day_map.keys()):
+            if int(day_map[dk]["goal_met"]) == 1:
+                running += 1
+                if running > best_streak:
+                    best_streak = running
+            else:
+                running = 0
+
+        today_info = day_map.get(today, {"merged_active_minutes": 0.0, "goal_met": 0})
+        return {
+            "current_streak_days": cur_streak,
+            "best_streak_days": best_streak,
+            "today_merged_minutes": float(today_info.get("merged_active_minutes", 0.0)),
+            "today_goal_met": bool(today_info.get("goal_met", 0)),
+        }
+
+    def evaluate_achievements(self) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            tot_sessions = conn.execute("SELECT COUNT(*) FROM study_sessions").fetchone()[0]
+            tot_pomos = conn.execute("SELECT COALESCE(SUM(pomodoros_count), 0) FROM daily_study_rollups").fetchone()[0]
+            max_day_min = conn.execute("SELECT COALESCE(MAX(merged_active_minutes), 0) FROM daily_study_rollups").fetchone()[0]
+            journal_cnt = conn.execute("SELECT COUNT(*) FROM revision_journal").fetchone()[0]
+        streak_info = self.get_streak_summary()
+        best_streak = float(streak_info["best_streak_days"])
+
+        progress_map = {
+            "first_session": float(tot_sessions),
+            "pomodoro_four": float(tot_pomos),
+            "deep_hour": float(max_day_min),
+            "streak_3": best_streak,
+            "streak_7": best_streak,
+            "journal_five": float(journal_cnt),
+        }
+
+        now = time.time()
+        with self._connect() as conn:
+            for code, val in progress_map.items():
+                row = conn.execute("SELECT threshold, unlocked_at FROM achievements WHERE code = ?", (code,)).fetchone()
+                if not row:
+                    continue
+                unlocked = row["unlocked_at"]
+                if unlocked is None and val >= float(row["threshold"]):
+                    unlocked = now
+                conn.execute(
+                    "UPDATE achievements SET progress_value = ?, unlocked_at = ? WHERE code = ?",
+                    (val, unlocked, code),
+                )
+            rows = conn.execute("SELECT * FROM achievements ORDER BY category ASC, threshold ASC").fetchall()
+            return [dict(r) for r in rows]

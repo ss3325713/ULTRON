@@ -11,6 +11,8 @@ certs/
 data/*.db
 data/*.db-*
 data/*.sqlite*
+data/backups/
+data/study_backgrounds/
 data/voice_cache/
 
 # Virtual Environments & Python Artifacts

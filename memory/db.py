@@ -3,6 +3,7 @@
 import sqlite3
 import json
 import time
+from pathlib import Path
 from typing import Dict, Any, List, Optional
 from config import DATA_DIR
 
@@ -12,12 +13,66 @@ DB_PATH = DATA_DIR / "ultron_memory.db"
 class MemoryDB:
     def __init__(self, db_path=DB_PATH):
         self.db_path = str(db_path)
+        self._configure_wal_once()
         self._init_tables()
 
+    def _configure_wal_once(self):
+        """Enables WAL journaling once during DB initialization (never repeatedly per connection)."""
+        if self.db_path == ":memory:":
+            return
+        Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(self.db_path, timeout=5.0)
+        try:
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+        finally:
+            conn.close()
+
     def _get_connection(self):
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=5.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 5000")
         return conn
+
+    def verify_integrity(self) -> Dict[str, Any]:
+        """Runs SQLite integrity_check and returns structured health status."""
+        conn = self._get_connection()
+        try:
+            res = conn.execute("PRAGMA integrity_check").fetchone()[0]
+            jm = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            fk = conn.execute("PRAGMA foreign_keys").fetchone()[0]
+            bt = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+            uv = conn.execute("PRAGMA user_version").fetchone()[0]
+            return {
+                "ok": (res == "ok"),
+                "integrity": res,
+                "journal_mode": jm,
+                "foreign_keys": int(fk),
+                "busy_timeout": int(bt),
+                "user_version": int(uv),
+            }
+        finally:
+            conn.close()
+
+    def create_backup(self, backup_path: str) -> Dict[str, Any]:
+        """Creates an atomic online SQLite backup and verifies its integrity."""
+        dst_path = Path(backup_path)
+        dst_path.parent.mkdir(parents=True, exist_ok=True)
+        src = sqlite3.connect(self.db_path, timeout=5.0)
+        dst = sqlite3.connect(str(dst_path), timeout=5.0)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        chk_conn = sqlite3.connect(str(dst_path), timeout=5.0)
+        try:
+            integrity = chk_conn.execute("PRAGMA integrity_check").fetchone()[0]
+        finally:
+            chk_conn.close()
+        return {"backup_path": str(dst_path), "ok": (integrity == "ok"), "integrity": integrity}
 
     def _init_tables(self):
         with self._get_connection() as conn:
