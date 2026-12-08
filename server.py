@@ -190,7 +190,6 @@ LOOPBACK_IPS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 
 _auth_lock = threading.Lock()
 _SESSION_EPOCH = 1
-_ACTIVE_PAIRING_CODES: Dict[str, float] = {}  # hmac_hex -> expires_at
 _FAILED_LOGINS: Dict[str, List[float]] = {}  # ip -> [timestamps]
 
 
@@ -257,27 +256,6 @@ def _verify_session(cookie_val: Optional[str]) -> bool:
     payload = f"{exp_str}.{epoch_str}"
     expected = hmac.new(ULTRON_SESSION_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
     return hmac.compare_digest(sig, expected)
-
-
-def _hash_pairing_code(code: str) -> str:
-    return hmac.new(ULTRON_SESSION_SECRET, f"pair:{code}".encode("utf-8"), hashlib.sha256).hexdigest()
-
-
-def _consume_pairing_code(candidate: str) -> bool:
-    if not candidate or len(candidate) != 6 or not candidate.isdigit():
-        return False
-    cand_hash = _hash_pairing_code(candidate)
-    now = time.time()
-    with _auth_lock:
-        # Prune expired codes first
-        expired = [h for h, exp in _ACTIVE_PAIRING_CODES.items() if exp < now]
-        for h in expired:
-            _ACTIVE_PAIRING_CODES.pop(h, None)
-        for h, exp in list(_ACTIVE_PAIRING_CODES.items()):
-            if hmac.compare_digest(h, cand_hash) and exp >= now:
-                _ACTIVE_PAIRING_CODES.pop(h, None)  # single-use
-                return True
-    return False
 
 
 def _check_rate_limit(client_ip: str) -> None:
@@ -404,7 +382,7 @@ class AuthLoginRequest(BaseModel):
 
 @app.post("/api/auth/login")
 async def auth_login_endpoint(request: Request, req: Optional[AuthLoginRequest] = None):
-    """Exchanges an API token or one-time 6-digit pairing code for an HttpOnly SameSite=Strict cookie."""
+    """Exchanges an API token for an HttpOnly SameSite=Strict session cookie."""
     client_ip = request.client.host if request.client else "unknown"
     if not _is_authorized_network_ip(client_ip):
         raise HTTPException(status_code=403, detail="Access restricted to local network.")
@@ -417,11 +395,10 @@ async def auth_login_endpoint(request: Request, req: Optional[AuthLoginRequest] 
     candidate = (req.token.strip() if req and req.token else "")
     header_ok = _verify_bearer_or_header(request.headers)
     token_ok = bool(candidate and hmac.compare_digest(candidate, ULTRON_API_TOKEN))
-    pairing_ok = _consume_pairing_code(candidate)
 
-    if not (header_ok or token_ok or pairing_ok):
+    if not (header_ok or token_ok):
         _record_login_failure(client_ip)
-        raise HTTPException(status_code=401, detail="Invalid pairing code or API token.")
+        raise HTTPException(status_code=401, detail="Invalid API token.")
 
     _clear_login_failures(client_ip)
     resp = JSONResponse({"status": "authenticated"})
@@ -434,26 +411,6 @@ async def auth_login_endpoint(request: Request, req: Optional[AuthLoginRequest] 
         path="/",
     )
     return resp
-
-
-@app.post("/api/auth/pairing-code", dependencies=[Depends(require_auth)])
-async def create_pairing_code_endpoint(request: Request):
-    """Generates a single-use 6-digit pairing PIN (valid 120s) strictly from the host laptop."""
-    client_ip = request.client.host if request.client else None
-    if not _is_loopback(client_ip):
-        raise HTTPException(status_code=403, detail="Pairing codes can only be created from the host machine.")
-    code = f"{secrets.randbelow(1_000_000):06d}"
-    expires_at = time.time() + 120.0
-    with _auth_lock:
-        # Keep only latest active code(s) cleanly bounded
-        _ACTIVE_PAIRING_CODES.clear()
-        _ACTIVE_PAIRING_CODES[_hash_pairing_code(code)] = expires_at
-    lan_ips = get_local_lan_ips() if ALLOW_LAN_ACCESS else []
-    return {
-        "code": code,
-        "expires_in": 120,
-        "lan_urls": [f"https://{ip}:8443" for ip in lan_ips],
-    }
 
 
 @app.post("/api/auth/logout")
@@ -473,7 +430,6 @@ async def revoke_sessions_endpoint(request: Request):
         raise HTTPException(status_code=403, detail="Only host machine can revoke all sessions.")
     with _auth_lock:
         _SESSION_EPOCH += 1
-        _ACTIVE_PAIRING_CODES.clear()
     # Actively close connected remote WebSockets so revocation takes effect immediately
     for ws in list(active_websockets):
         try:
@@ -534,19 +490,14 @@ async def get_index(request: Request):
         or _verify_bearer_or_header(request.headers)
     )
     sec_fetch = (request.headers.get("sec-fetch-site") or "").strip().lower()
-
-    # Unauthenticated LAN clients get the secure sign-in/pairing UI with 401 status (no dashboard data exposed!)
-    if not has_valid_auth and not _is_loopback(client_ip):
-        login_path = STATIC_DIR / "login.html"
-        if login_path.exists():
-            return HTMLResponse(content=login_path.read_text(encoding="utf-8"), status_code=401)
-        return JSONResponse({"detail": "Authentication required for LAN access."}, status_code=401)
+    if sec_fetch == "cross-site":
+        return JSONResponse({"detail": "Cross-site requests are blocked."}, status_code=403)
 
     with open(STATIC_DIR / "index.html", "r", encoding="utf-8") as f:
         html_resp = HTMLResponse(content=f.read())
 
-    # Auto-issue strict same-site HttpOnly cookie for direct local browser navigation
-    if not has_valid_auth and _is_loopback(client_ip) and sec_fetch != "cross-site":
+    # Auto-issue strict SameSite=Strict HttpOnly cookie on direct verified local/private-LAN HTTPS entry
+    if not has_valid_auth and (_is_loopback(client_ip) or (ALLOW_LAN_ACCESS and is_https)):
         html_resp.set_cookie(
             key=SESSION_COOKIE_NAME,
             value=_sign_session(),

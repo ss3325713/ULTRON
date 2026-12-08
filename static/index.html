@@ -211,13 +211,7 @@
                     </div>
                     <div id="lan-address-text" class="hidden text-[10px] text-cyan-300 font-mono break-all bg-slate-950/80 border border-white/15 rounded-lg px-2 py-1"></div>
                     <div id="lan-host-actions" class="hidden space-y-1.5">
-                        <button id="lan-pair-btn" type="button" onclick="generatePairingCode()" class="w-full py-1.5 px-2.5 rounded-lg bg-blue-600/80 hover:bg-blue-500 text-white font-semibold transition text-[11px]">
-                            <i class="fa-solid fa-key mr-1" aria-hidden="true"></i> Generate 6-Digit Pairing PIN
-                        </button>
-                        <div id="lan-pair-box" class="hidden p-2 rounded-lg bg-emerald-500/20 border border-emerald-400/60 text-center">
-                            <div class="text-[10px] text-slate-200">One-Time LAN Pairing PIN (<span id="lan-pair-ttl">120</span>s)</div>
-                            <div id="lan-pair-code" class="text-base font-mono font-bold tracking-wider text-emerald-300">------</div>
-                        </div>
+                        <div class="text-[10px] text-emerald-300/90">Direct private Wi-Fi HTTPS enabled (no PIN required)</div>
                         <div class="flex items-center gap-1.5">
                             <a href="/api/auth/ca-cert" class="flex-1 text-center py-1 px-2 rounded-lg bg-white/10 hover:bg-white/20 text-cyan-300 font-semibold transition text-[10px]">
                                 <i class="fa-solid fa-download mr-1" aria-hidden="true"></i>CA Cert
@@ -2188,7 +2182,6 @@
             } catch(e) {}
         });
 
-        let pairCountdownTimer = null;
         function updateNetworkStatusHUD(net) {
             if (!net) return;
             const badge = document.getElementById('lan-status-badge');
@@ -2213,31 +2206,6 @@
                 if (hostActions) hostActions.classList.add('hidden');
                 if (logoutBtn) logoutBtn.classList.add('hidden');
             }
-        }
-
-        async function generatePairingCode() {
-            const resp = await fetch('/api/auth/pairing-code', { method: 'POST' });
-            if (resp.status === 401) { window.location.reload(); return; }
-            const data = await resp.json();
-            if (!resp.ok || !data.code) return;
-            const box = document.getElementById('lan-pair-box');
-            const codeEl = document.getElementById('lan-pair-code');
-            const ttlEl = document.getElementById('lan-pair-ttl');
-            codeEl.textContent = data.code;
-            box.classList.remove('hidden');
-            let rem = data.expires_in || 120;
-            ttlEl.textContent = rem;
-            if (pairCountdownTimer) clearInterval(pairCountdownTimer);
-            pairCountdownTimer = setInterval(() => {
-                rem -= 1;
-                if (rem <= 0) {
-                    clearInterval(pairCountdownTimer);
-                    codeEl.textContent = 'EXPIRED';
-                    box.classList.add('hidden');
-                } else {
-                    ttlEl.textContent = rem;
-                }
-            }, 1000);
         }
 
         async function revokeRemoteSessions() {

@@ -287,7 +287,6 @@ class StudyPhase2ServerAndAuthTests(unittest.TestCase):
         # Include login/index bootstrap + websocket_endpoint for full auth/WS parity testing
         test_app.add_api_route("/", server.get_index, methods=["GET"])
         test_app.add_api_route("/api/auth/login", server.auth_login_endpoint, methods=["POST"])
-        test_app.add_api_route("/api/auth/pairing-code", server.create_pairing_code_endpoint, methods=["POST"], dependencies=[server.Depends(server.require_auth)])
         test_app.add_api_websocket_route("/ws", server.websocket_endpoint)
 
         try:
