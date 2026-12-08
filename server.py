@@ -49,6 +49,9 @@ from core.context_engine import ContextEngine
 from core.decision_engine import DecisionEngine
 from core.proactive_agent import ProactiveAgent
 from core.self_healing import SelfHealingEngine
+from study.backgrounds import BackgroundManager
+from study.gamification import GamificationService
+from study.router import create_study_router
 
 # System Components
 db = MemoryDB()
@@ -56,6 +59,9 @@ vision = VisionDetector()
 activity = ActivityWatcher()
 speaker = Speaker()
 brain = UltronBrain(db)
+study_repo = brain.mode_manager.study_repo
+study_bg_manager = BackgroundManager(study_repo)
+study_gamification = GamificationService(study_repo)
 brain.scheduler.set_dependencies(brain.executor, speaker)
 brain.mode_manager.set_dependencies(speaker=speaker)
 brain.set_vision_detector(vision)
@@ -908,6 +914,18 @@ async def tools_endpoint():
     return db.list_tools()
 
 
+app.include_router(
+    create_study_router(
+        require_auth_dep=require_auth,
+        mode_manager=brain.mode_manager,
+        study_engine=brain.study_engine,
+        repo=study_repo,
+        bg_manager=study_bg_manager,
+        gamification=study_gamification,
+    )
+)
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
     client_ip = ws.client.host if ws.client else None
@@ -938,10 +956,14 @@ async def websocket_endpoint(ws: WebSocket):
     await ws.accept()
     active_websockets.append(ws)
     try:
-        # Send immediate initial mode & sensory snapshot
+        # Send immediate initial mode, sensory & study timer snapshot
         await ws.send_text(json.dumps({
             "type": "mode_update",
             "mode_state": brain.mode_manager.get_state()
+        }))
+        await ws.send_text(json.dumps({
+            "type": "study_timer_update",
+            "timers": brain.mode_manager.get_study_timers_state()
         }))
         while True:
             await ws.receive_text()

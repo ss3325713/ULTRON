@@ -587,6 +587,13 @@ class StudyRepository:
         self.evaluate_achievements()
         return {"duplicate": False, "session": dict(inserted)}
 
+    def get_session_by_commit_id(self, commit_id: str) -> Optional[Dict[str, Any]]:
+        if not commit_id:
+            return None
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM study_sessions WHERE commit_id = ?", (commit_id,)).fetchone()
+            return dict(row) if row else None
+
     def list_sessions(self, day_key: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             if day_key:
@@ -983,4 +990,109 @@ class StudyRepository:
                     (val, unlocked, code),
                 )
             rows = conn.execute("SELECT * FROM achievements ORDER BY category ASC, threshold ASC").fetchall()
+            return [dict(r) for r in rows]
+
+    # ==========================================================
+    # ADDITIONAL CRUD & ANALYTICS HELPERS (PHASE 2)
+    # ==========================================================
+    def update_plan_block(self, block_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        allowed = {"plan_date", "subject_id", "task_id", "title", "start_hhmm", "duration_min", "status"}
+        fields = [(k, updates[k]) for k in allowed if k in updates]
+        if not fields:
+            with self._connect() as conn:
+                r = conn.execute("SELECT * FROM study_plan_blocks WHERE id = ?", (block_id,)).fetchone()
+                return dict(r) if r else None
+        set_sql = ", ".join(f"{k} = ?" for k, _ in fields)
+        vals = [v for _, v in fields] + [block_id]
+        with self._connect() as conn:
+            conn.execute(f"UPDATE study_plan_blocks SET {set_sql} WHERE id = ?", vals)
+            r = conn.execute("SELECT * FROM study_plan_blocks WHERE id = ?", (block_id,)).fetchone()
+            return dict(r) if r else None
+
+    def delete_plan_block(self, block_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM study_plan_blocks WHERE id = ?", (block_id,))
+            return cur.rowcount > 0
+
+    def update_journal_entry(self, entry_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        allowed = {"subject_id", "topic_text", "entry_date", "summary", "key_takeaways", "mistakes_or_gaps", "confidence"}
+        fields = [(k, updates[k]) for k in allowed if k in updates]
+        if not fields:
+            with self._connect() as conn:
+                r = conn.execute("SELECT * FROM revision_journal WHERE id = ?", (entry_id,)).fetchone()
+                return dict(r) if r else None
+        fields.append(("updated_at", time.time()))
+        set_sql = ", ".join(f"{k} = ?" for k, _ in fields)
+        vals = [v for _, v in fields] + [entry_id]
+        with self._connect() as conn:
+            conn.execute(f"UPDATE revision_journal SET {set_sql} WHERE id = ?", vals)
+            r = conn.execute("SELECT * FROM revision_journal WHERE id = ?", (entry_id,)).fetchone()
+            return dict(r) if r else None
+
+    def delete_journal_entry(self, entry_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM revision_journal WHERE id = ?", (entry_id,))
+            return cur.rowcount > 0
+
+    def list_flashcards(self, due_only: bool = False, limit: int = 50) -> List[Dict[str, Any]]:
+        now = time.time()
+        with self._connect() as conn:
+            if due_only:
+                rows = conn.execute(
+                    "SELECT * FROM flashcards WHERE next_review_at <= ? ORDER BY next_review_at ASC LIMIT ?",
+                    (now, int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM flashcards ORDER BY next_review_at ASC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_flashcard(self, card_id: int) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            r = conn.execute("SELECT * FROM flashcards WHERE id = ?", (card_id,)).fetchone()
+            return dict(r) if r else None
+
+    def list_goals(self) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM study_goals WHERE active = 1 ORDER BY id ASC").fetchall()
+            return [dict(r) for r in rows]
+
+    def update_daily_goal(self, target_minutes: int) -> Dict[str, Any]:
+        target = max(10, min(720, int(target_minutes)))
+        now = time.time()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM study_goals WHERE scope = 'daily' AND subject_id IS NULL AND active = 1 ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if row:
+                conn.execute("UPDATE study_goals SET target_minutes = ? WHERE id = ?", (target, row["id"]))
+                gid = row["id"]
+            else:
+                cur = conn.execute(
+                    "INSERT INTO study_goals (scope, subject_id, target_minutes, active, created_at) VALUES ('daily', NULL, ?, 1, ?)",
+                    (target, now),
+                )
+                gid = cur.lastrowid
+            res = conn.execute("SELECT * FROM study_goals WHERE id = ?", (gid,)).fetchone()
+        self.update_prefs({"daily_goal_min": target})
+        self.recompute_daily_rollup(local_day_key())
+        return dict(res)
+
+    def get_subject_analytics(self, days: int = 30) -> List[Dict[str, Any]]:
+        cutoff = time.time() - (max(1, int(days)) * 86400.0)
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT subject,
+                          COUNT(*) as sessions_count,
+                          ROUND(SUM(CASE WHEN COALESCE(timer_mode, 'countdown') = 'countdown' THEN COALESCE(actual_minutes, 0) ELSE 0 END), 2) as countdown_minutes,
+                          ROUND(SUM(CASE WHEN timer_mode = 'stopwatch' THEN COALESCE(actual_minutes, 0) ELSE 0 END), 2) as stopwatch_minutes,
+                          ROUND(AVG(COALESCE(focus_score, 100.0)), 1) as avg_focus_score
+                   FROM study_sessions
+                   WHERE COALESCE(end_time, start_time) >= ?
+                   GROUP BY subject
+                   ORDER BY (countdown_minutes + stopwatch_minutes) DESC""",
+                (cutoff,),
+            ).fetchall()
             return [dict(r) for r in rows]
