@@ -161,6 +161,7 @@
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="journal">Revision Journal</button>
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="notes">Cornell Notes</button>
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="flashcards">Flashcards <span id="fc-due-badge" class="badge-soft" style="margin-left:0.25rem;">0 due</span></button>
+                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="analytics">Analytics &amp; Goals</button>
                 </div>
             </div>
 
@@ -389,6 +390,67 @@
                         </div>
                     </form>
                     <div id="fc-deck-list" class="mgmt-list"></div>
+                </div>
+            </div>
+
+            <!-- 5: Analytics, Daily Goals, Streaks & Achievements -->
+            <div id="desk-pane-analytics" class="desk-pane hidden">
+                <div class="analytics-topbar">
+                    <div class="preset-row" role="group" aria-label="Analytics Time Range">
+                        <button type="button" class="preset-chip" data-analytics-days="7">7 Days</button>
+                        <button type="button" class="preset-chip" data-analytics-days="14">14 Days</button>
+                        <button type="button" class="preset-chip active" data-analytics-days="30">30 Days</button>
+                    </div>
+                    <form id="goal-update-form" class="analytics-goal-form">
+                        <label for="goal-target-input" class="analytics-goal-label">Daily Goal (min)</label>
+                        <input id="goal-target-input" type="number" class="academia-field academia-num-sm" min="10" max="720" value="120" required>
+                        <button id="goal-save-btn" type="submit" class="btn-primary-amber btn-mini-primary">Save Goal</button>
+                    </form>
+                </div>
+
+                <div id="analytics-kpi-grid" class="analytics-kpi-grid" aria-label="Study Key Performance Indicators"></div>
+
+                <div class="desk-subcard analytics-visual-card">
+                    <div class="card-header">
+                        <div class="desk-subcard-title">
+                            <i class="fa-solid fa-chart-column" style="color:var(--amber); margin-right:0.35rem;" aria-hidden="true"></i>Daily Study Output &amp; Goal Threshold
+                        </div>
+                        <span id="analytics-chart-meta" class="mgmt-item-meta">0/30 days met 120m goal</span>
+                    </div>
+                    <div class="analytics-legend">
+                        <span class="analytics-legend-item"><span class="legend-swatch swatch-met"></span>Goal Met</span>
+                        <span class="analytics-legend-item"><span class="legend-swatch swatch-brass"></span>In Progress</span>
+                        <span class="analytics-legend-item"><span class="legend-line"></span>Daily Goal Line</span>
+                    </div>
+                    <div id="analytics-daily-chart" class="analytics-chart-wrap"></div>
+                    <div class="analytics-consistency-wrap">
+                        <div class="analytics-consistency-head">
+                            <span>Consistency Heatmap</span>
+                            <span class="mgmt-item-meta">Hover or tap any day tile for details</span>
+                        </div>
+                        <div id="analytics-consistency-grid" class="analytics-consistency-grid" aria-label="Daily Study Consistency Tiles"></div>
+                    </div>
+                </div>
+
+                <div class="desk-two-col">
+                    <div class="desk-subcard">
+                        <div class="card-header">
+                            <div class="desk-subcard-title">
+                                <i class="fa-solid fa-swatchbook" style="color:var(--amber); margin-right:0.35rem;" aria-hidden="true"></i>Subject-wise Study Statistics
+                            </div>
+                        </div>
+                        <div id="analytics-subjects-list" class="mgmt-list"></div>
+                    </div>
+
+                    <div class="desk-subcard">
+                        <div class="card-header">
+                            <div class="desk-subcard-title">
+                                <i class="fa-solid fa-trophy" style="color:var(--amber); margin-right:0.35rem;" aria-hidden="true"></i>Achievements &amp; Milestones
+                            </div>
+                            <span id="analytics-achievements-badge" class="badge-soft badge-amber">0 / 6 Unlocked</span>
+                        </div>
+                        <div id="analytics-achievements-list" class="mgmt-list"></div>
+                    </div>
                 </div>
             </div>
         </section>

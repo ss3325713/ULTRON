@@ -9,6 +9,7 @@ import { initSubjectsTopicsController } from './subjects_topics.js';
 import { initTasksPlannerController } from './tasks_planner.js';
 import { initJournalNotesController } from './journal_notes.js';
 import { initFlashcardsController } from './flashcards.js';
+import { initAnalyticsController } from './analytics.js';
 
 const DESK_TAB_KEY = 'ultron_study_desk_tab';
 
@@ -47,7 +48,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const bgCtrl = initBackgroundController();
     const ambientCtrl = initAmbientController();
     const deskTabBtns = Array.from(document.querySelectorAll('[data-desk-tab]'));
-    const deskPaneNames = ['subjects', 'tasks', 'planner', 'journal', 'notes', 'flashcards'];
+    const deskPaneNames = ['subjects', 'tasks', 'planner', 'journal', 'notes', 'flashcards', 'analytics'];
     let activeDeskTab = localStorage.getItem(DESK_TAB_KEY) || 'subjects';
     if (!deskPaneNames.includes(activeDeskTab)) activeDeskTab = 'subjects';
 
@@ -72,6 +73,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     let tasksPlannerCtrl = null;
     let journalNotesCtrl = null;
     let flashcardsCtrl = null;
+    let analyticsCtrl = null;
 
     const timerCtrl = initTimersController({
         onSessionCommitted: () => refreshDashboard(),
@@ -88,6 +90,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         onCatalogChanged: () => {
             if (tasksPlannerCtrl) tasksPlannerCtrl.refreshSelectors();
             if (journalNotesCtrl) journalNotesCtrl.refreshSelectors();
+            if (analyticsCtrl) analyticsCtrl.rerenderSubjects();
         },
     });
     tasksPlannerCtrl = initTasksPlannerController({
@@ -97,9 +100,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     journalNotesCtrl = initJournalNotesController({
         getSubjects: () => (subjectsCtrl ? subjectsCtrl.getSubjects() : []),
         onSessionLogged: () => refreshDashboard(),
+        onJournalChanged: () => {
+            if (analyticsCtrl) analyticsCtrl.refresh();
+        },
         switchDeskTab,
     });
     flashcardsCtrl = initFlashcardsController();
+    analyticsCtrl = initAnalyticsController({
+        onGoalUpdated: (ov) => updateOverviewHUD(ov),
+        getSubjects: () => (subjectsCtrl ? subjectsCtrl.getSubjects() : []),
+    });
 
     async function refreshDashboard() {
         try {
@@ -121,6 +131,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 flashcardsCtrl.updateDueBadge(dash.due_flashcards_count);
                 await flashcardsCtrl.refreshFlashcards();
             }
+            if (analyticsCtrl) await analyticsCtrl.applyOverview(dash.overview, { preserveRange: true });
         } catch (err) {
             const cached = loadCachedDashboard();
             if (cached) {
@@ -129,6 +140,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 updateOverviewHUD(cached.overview);
                 if (subjectsCtrl) subjectsCtrl.loadData(cached.subjects, cached.topics);
                 if (tasksPlannerCtrl) tasksPlannerCtrl.loadData(cached.tasks, cached.planner_today);
+                if (analyticsCtrl && cached.overview) analyticsCtrl.applyOverview(cached.overview);
             }
         }
     }
@@ -207,7 +219,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.addEventListener('offline', () => setSocketStatus('offline'));
 
     // Expose safe read-only debug hooks for automated E2E inspection without globals clutter
-    window.__ultronStudy = { fullscreenCtrl, timerCtrl, bgCtrl, switchDeskTab };
+    window.__ultronStudy = { fullscreenCtrl, timerCtrl, bgCtrl, analyticsCtrl, switchDeskTab };
 
     await refreshDashboard();
     connectWebSocket();

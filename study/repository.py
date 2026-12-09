@@ -12,7 +12,7 @@ Phase 1 strictly covers:
 """
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import re
 import sqlite3
@@ -1027,12 +1027,13 @@ class StudyRepository:
     # STREAKS, ROLLUPS & ACHIEVEMENTS
     # ==========================================================
     def get_daily_rollups(self, days: int = 30) -> List[Dict[str, Any]]:
+        cutoff_day = (datetime.now().date() - timedelta(days=max(0, int(days) - 1))).isoformat()
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM daily_study_rollups ORDER BY day_key DESC LIMIT ?",
-                (int(days),),
+                "SELECT * FROM daily_study_rollups WHERE day_key >= ? ORDER BY day_key ASC",
+                (cutoff_day,),
             ).fetchall()
-            return [dict(r) for r in reversed(rows)]
+            return [dict(r) for r in rows]
 
     def get_streak_summary(self) -> Dict[str, Any]:
         today = local_day_key()
@@ -1366,6 +1367,7 @@ class StudyRepository:
         with self._connect() as conn:
             rows = conn.execute(
                 """SELECT subject,
+                          MAX(subject_id) as subject_id,
                           COUNT(*) as sessions_count,
                           ROUND(SUM(CASE WHEN COALESCE(timer_mode, 'countdown') = 'countdown' THEN COALESCE(actual_minutes, 0) ELSE 0 END), 2) as countdown_minutes,
                           ROUND(SUM(CASE WHEN timer_mode = 'stopwatch' THEN COALESCE(actual_minutes, 0) ELSE 0 END), 2) as stopwatch_minutes,
@@ -1376,4 +1378,26 @@ class StudyRepository:
                    ORDER BY (countdown_minutes + stopwatch_minutes) DESC""",
                 (cutoff,),
             ).fetchall()
-            return [dict(r) for r in rows]
+            subj_rows = conn.execute(
+                "SELECT id, name, color_hex, target_weekly_min FROM study_subjects"
+            ).fetchall()
+
+        by_id = {int(s["id"]): dict(s) for s in subj_rows}
+        by_name = {str(s["name"]).strip().lower(): dict(s) for s in subj_rows}
+
+        enriched: List[Dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            sid = item.get("subject_id")
+            subj_meta = by_id.get(int(sid)) if sid is not None else None
+            if subj_meta is None:
+                subj_meta = by_name.get(str(item.get("subject") or "").strip().lower())
+
+            cd_min = float(item.get("countdown_minutes") or 0.0)
+            sw_min = float(item.get("stopwatch_minutes") or 0.0)
+            item["subject_id"] = int(subj_meta["id"]) if subj_meta else sid
+            item["color_hex"] = str(subj_meta["color_hex"]) if subj_meta else "#d99b43"
+            item["target_weekly_min"] = int(subj_meta["target_weekly_min"]) if subj_meta else 0
+            item["total_minutes"] = round(cd_min + sw_min, 2)
+            enriched.append(item)
+        return enriched

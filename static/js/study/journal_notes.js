@@ -3,7 +3,7 @@
 import { apiRequest, showToast } from './api.js';
 import { confirmDestructive, escapeHtml, formatDateTimeCompact, formatShortDate, renderEmptyState, todayYmd } from './ui_shared.js';
 
-export function initJournalNotesController({ getSubjects, onSessionLogged, switchDeskTab } = {}) {
+export function initJournalNotesController({ getSubjects, onSessionLogged, onJournalChanged, switchDeskTab } = {}) {
     let sessions = [];
     let entries = [];
     let notes = [];
@@ -327,6 +327,7 @@ export function initJournalNotesController({ getSubjects, onSessionLogged, switc
                     const res = await apiRequest('/api/study/journal', { method: 'POST', json: payload });
                     entries.unshift(res.entry);
                     showToast('Journal entry saved.');
+                    if (onJournalChanged) onJournalChanged();
                 }
                 resetJournalForm();
                 renderJournal();
@@ -374,6 +375,7 @@ export function initJournalNotesController({ getSubjects, onSessionLogged, switc
                     if (editingJournalId === id) resetJournalForm();
                     showToast('Journal entry deleted.');
                     renderJournal();
+                    if (onJournalChanged) onJournalChanged();
                 } catch (err) {
                     showToast(err.message);
                 }
