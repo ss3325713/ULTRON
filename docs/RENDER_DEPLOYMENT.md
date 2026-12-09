@@ -48,7 +48,7 @@ Render's current native Python runtime accepts a fully qualified `PYTHON_VERSION
 
 | Variable | Required | Purpose / value |
 |---|---:|---|
-| `ULTRON_DEPLOYMENT_MODE` | Yes | Set to `cloud`; turns off laptop-only Ollama, camera, desktop control and local TLS behavior. |
+| `ULTRON_DEPLOYMENT_MODE` | Blueprint sets it | Render is detected from its `RENDER` / `RENDER_EXTERNAL_HOSTNAME` environment markers and uses cloud mode automatically. The Blueprint also sets `cloud`; laptop runs still default to `local`. |
 | `ULTRON_API_TOKEN` | Yes | Private login passphrase, at least 16 characters. Use a long, unique value. |
 | `ULTRON_SESSION_SECRET` | Yes | Session signing secret. The Blueprint generates it. Keep stable across deploys so sessions remain verifiable. |
 | `GEMINI_API_KEY` | Yes for AI | Gemini credential, stored as a private secret. Never put it in source or logs. |

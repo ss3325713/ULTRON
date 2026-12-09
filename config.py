@@ -14,8 +14,13 @@ BASE_DIR = Path(__file__).resolve().parent
 # Load .env file cleanly (never overrides Render/cloud process environment variables)
 load_dotenv(BASE_DIR / ".env")
 
-# Deployment Environment Isolation (`local` default preserves HP EliteBook; `cloud` for Render)
-ULTRON_DEPLOYMENT_MODE = (os.getenv("ULTRON_DEPLOYMENT_MODE", "local").strip().lower() or "local")
+# Deployment Environment Isolation (`local` default preserves HP EliteBook; Render is always cloud)
+IS_RENDER_DEPLOYMENT = (
+    os.getenv("RENDER", "").strip().lower() == "true"
+    or bool(os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip())
+)
+_requested_deployment_mode = os.getenv("ULTRON_DEPLOYMENT_MODE", "local").strip().lower() or "local"
+ULTRON_DEPLOYMENT_MODE = "cloud" if IS_RENDER_DEPLOYMENT else _requested_deployment_mode
 if ULTRON_DEPLOYMENT_MODE not in ("local", "cloud"):
     ULTRON_DEPLOYMENT_MODE = "local"
 IS_CLOUD_DEPLOYMENT = ULTRON_DEPLOYMENT_MODE == "cloud"

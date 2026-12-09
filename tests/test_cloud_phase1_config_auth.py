@@ -138,6 +138,27 @@ def _stop_process_group(proc: subprocess.Popen):
 
 
 class CloudPhase1Tests(unittest.TestCase):
+    def test_render_environment_forces_cloud_mode(self):
+        with tempfile.TemporaryDirectory(prefix="ultron_render_config_") as tmp:
+            env = os.environ.copy()
+            env.update(
+                {
+                    "RENDER": "true",
+                    "RENDER_EXTERNAL_HOSTNAME": "ultron-test.onrender.com",
+                    "ULTRON_DEPLOYMENT_MODE": "local",
+                    "ULTRON_DATA_DIR": str(Path(tmp) / "data"),
+                }
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", "import config; print(config.ULTRON_DEPLOYMENT_MODE)"],
+                cwd=str(ROOT_DIR),
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(result.stdout.strip(), "cloud")
+
     def test_cloud_security_issues_helper(self):
         import config
 
