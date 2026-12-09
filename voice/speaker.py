@@ -84,7 +84,7 @@ def sanitize_for_speech(text: str) -> str:
             line = re.sub(r"[^\w\s.,!?;:'\"%-]", " ", line)
             line = re.sub(r"\s+", " ", line).strip()
             if line:
-                if line[-1] not in ".!?:;":
+                if line[-1] not in ".!?:;,":
                     line += "."
                 lines.append(line)
         joined = " ".join(lines).strip()
@@ -137,6 +137,23 @@ def _split_long_sentence(sentence: str, max_chars: int = MAX_TTS_CHUNK_CHARS) ->
     if curr:
         pieces.append(curr.strip())
     return [p for p in pieces if p]
+
+
+def _tts_text_for_chunk(text: str, *, is_final: bool) -> str:
+    """Avoid a full punctuation pause at an audio boundary that immediately continues."""
+    if is_final:
+        return text
+    # The next audio chunk continues the same utterance, so trailing punctuation
+    # makes Edge-TTS insert a sentence/clause pause that the player then repeats.
+    text = text.rstrip()
+    closing_marks = "\"'’”)]}"
+    closing = ""
+    while text and text[-1] in closing_marks:
+        closing = text[-1] + closing
+        text = text[:-1].rstrip()
+    while text and text[-1] in ".!?,;:":
+        text = text[:-1].rstrip()
+    return text + closing
 
 
 def chunk_for_speech(clean_text: str, first_chunk_target: int = 150, max_chunk_chars: int = MAX_TTS_CHUNK_CHARS) -> List[Tuple[str, bool]]:
@@ -425,6 +442,10 @@ class Speaker:
     def _speak_chunks_worker(self, uid: int, my_seq: int, chunks: List[Tuple[str, bool]]):
         t0 = time.perf_counter()
         total_chunks = len(chunks)
+        tts_chunks = [
+            _tts_text_for_chunk(text, is_final=(idx == total_chunks - 1))
+            for idx, (text, _) in enumerate(chunks)
+        ]
         with self.lock:
             if self._cancel_seq != my_seq:
                 return
@@ -441,7 +462,7 @@ class Speaker:
                 if executor is not None:
                     while next_submit < total_chunks and len(pending_futures) < 2:
                         pending_futures[next_submit] = executor.submit(
-                            self._synthesize_chunk, chunks[next_submit][0]
+                            self._synthesize_chunk, tts_chunks[next_submit]
                         )
                         next_submit += 1
 
@@ -449,7 +470,7 @@ class Speaker:
                     if self._cancel_seq != my_seq:
                         return
                     if idx == 0:
-                        audio_bytes, mime = self._synthesize_chunk(ch_text)
+                        audio_bytes, mime = self._synthesize_chunk(tts_chunks[idx])
                     else:
                         fut = pending_futures.pop(idx)
                         audio_bytes, mime = fut.result()
@@ -460,7 +481,7 @@ class Speaker:
                                 and self._cancel_seq == my_seq
                             ):
                                 pending_futures[next_submit] = executor.submit(
-                                    self._synthesize_chunk, chunks[next_submit][0]
+                                    self._synthesize_chunk, tts_chunks[next_submit]
                                 )
                                 next_submit += 1
 
@@ -488,7 +509,8 @@ class Speaker:
                         "latency_ms": round(elapsed_ms, 1),
                     }
                     if self.output_target in ("browser", "both"):
-                        self._emit_audio(ch_text, audio_bytes, mime, meta)
+                        audio_text = tts_chunks[idx] if mime == "browser-instant" else ch_text
+                        self._emit_audio(audio_text, audio_bytes, mime, meta)
                     if self.output_target in ("laptop", "both") and mime != "browser-instant":
                         self._play_local_laptop(audio_bytes)
                 completed = True
@@ -568,10 +590,11 @@ class Speaker:
                     next_item = q.get(timeout=45.0)
                     is_final = next_item is None
                     pending_next = next_item
+                    tts_text = _tts_text_for_chunk(curr_text, is_final=is_final)
 
                     if self._cancel_seq != my_seq:
                         return
-                    audio_bytes, mime = self._synthesize_chunk(curr_text)
+                    audio_bytes, mime = self._synthesize_chunk(tts_text)
                     if self._cancel_seq != my_seq:
                         return
                     if audio_bytes is None:
@@ -593,7 +616,8 @@ class Speaker:
                             "latency_ms": round(elapsed_ms, 1),
                         }
                         if self.output_target in ("browser", "both"):
-                            self._emit_audio(curr_text, audio_bytes, mime, meta)
+                            audio_text = tts_text if mime == "browser-instant" else curr_text
+                            self._emit_audio(audio_text, audio_bytes, mime, meta)
                         if self.output_target in ("laptop", "both") and mime != "browser-instant":
                             self._play_local_laptop(audio_bytes)
                     chunk_idx += 1

@@ -52,6 +52,44 @@ SCENARIO_D_VERY_LONG = "\n\n".join(
 
 
 class VoicePipelineTests(unittest.TestCase):
+    def test_streaming_tts_removes_only_nonfinal_chunk_punctuation(self):
+        self.assertEqual(sanitize_for_speech("First clause,"), "First clause,")
+        events = []
+        tts_inputs = []
+        done_evt = threading.Event()
+
+        def fake_synthesize(text, retries=2):
+            tts_inputs.append(text)
+            return b"fake-audio", "audio/mp3"
+
+        def on_speak(spoken_text, audio_bytes, mime_type, meta):
+            events.append((spoken_text, dict(meta)))
+            if meta.get("is_final"):
+                done_evt.set()
+
+        spk = Speaker(output_target="browser")
+        spk.set_on_speak_listener(on_speak)
+        try:
+            with patch.object(spk, "_synthesize_chunk", side_effect=fake_synthesize):
+                uid = spk.begin_streaming_utterance()
+                spk.feed_streaming_chunk(uid, "First sentence.", paragraph_end=False)
+                spk.feed_streaming_chunk(uid, "Second clause,", paragraph_end=False)
+                spk.feed_streaming_chunk(uid, "Final sentence.", paragraph_end=True)
+                spk.finish_streaming_utterance(uid)
+
+                self.assertTrue(done_evt.wait(timeout=5), "Mock TTS stream timed out")
+
+            self.assertEqual(
+                tts_inputs,
+                ["First sentence", "Second clause", "Final sentence."],
+            )
+            self.assertEqual(
+                [text for text, _ in events],
+                ["First sentence.", "Second clause,", "Final sentence."],
+            )
+        finally:
+            spk.interrupt()
+
     def test_sanitize_expansions_and_paragraph_preservation(self):
         raw = "Speed is **12 km/h** at 25°C, a = 5 m/s^2, and x + y = z -> solved.\n\nSecond paragraph 👍."
         clean = sanitize_for_speech(raw)
