@@ -7,6 +7,7 @@ Notice: Gemini/Ollama availability is strictly decoupled from deterministic time
 
 import base64
 import json
+import sqlite3
 from typing import Any, Callable, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -18,15 +19,18 @@ from study.gamification import GamificationService
 from study.models import (
     BackgroundPrefsRequest,
     CornellCreateRequest,
+    CornellUpdateRequest,
     CountdownControlRequest,
     CountdownStartRequest,
     FlashcardCreateRequest,
     FlashcardReviewRequest,
+    FlashcardUpdateRequest,
     GoalUpdateRequest,
     JournalCreateRequest,
     JournalUpdateRequest,
     PlanBlockCreateRequest,
     PlanBlockUpdateRequest,
+    SessionManualCreateRequest,
     StopwatchControlRequest,
     StopwatchStartRequest,
     StudyPrefsUpdateRequest,
@@ -38,7 +42,7 @@ from study.models import (
     TopicUpsertRequest,
 )
 from study.repository import StudyRepository, local_day_key
-from study.study_engine import StudyEngine
+from study.study_engine import StudyEngine, calculate_sm2
 
 MAX_B64_JSON_BYTES = int(MAX_BG_BYTES * 1.45) + 4096
 
@@ -83,53 +87,60 @@ def create_study_router(
 
     @router.post("/timers/countdown/start")
     async def start_countdown(req: CountdownStartRequest):
-        return mode_manager.start_study_countdown(
-            preset_key=req.preset_key,
-            work_minutes=req.work_minutes,
-            short_break_minutes=req.short_break_minutes,
-            long_break_minutes=req.long_break_minutes,
-            target_cycles=req.target_cycles,
-            phase=req.phase,
-            subject=req.subject,
-            subject_id=req.subject_id,
-            topic_text=req.topic_text,
-            task_id=req.task_id,
-            commit_id=req.commit_id,
-        )
+        try:
+            return mode_manager.start_study_countdown(
+                preset_key=req.preset_key,
+                work_minutes=req.work_minutes,
+                short_break_minutes=req.short_break_minutes,
+                long_break_minutes=req.long_break_minutes,
+                target_cycles=req.target_cycles,
+                phase=req.phase,
+                subject=req.subject,
+                subject_id=req.subject_id,
+                topic_text=req.topic_text,
+                task_id=req.task_id,
+                commit_id=req.commit_id,
+            )
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     @router.post("/timers/countdown/control")
     async def control_countdown(req: CountdownControlRequest):
-        res = mode_manager.control_study_countdown(
-            req.action,
-            subject=req.subject,
-            subject_id=req.subject_id,
-            topic_text=req.topic_text,
-            task_id=req.task_id,
-        )
+        kwargs: Dict[str, Any] = {}
+        for field in ("subject", "subject_id", "topic_text", "task_id"):
+            if field in req.model_fields_set:
+                kwargs[field] = getattr(req, field)
+        try:
+            res = mode_manager.control_study_countdown(req.action, **kwargs)
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
         if not res.get("success"):
             raise HTTPException(status_code=400, detail=res.get("message", "Invalid countdown control action"))
         return res
 
     @router.post("/timers/stopwatch/start")
     async def start_stopwatch(req: StopwatchStartRequest):
-        return mode_manager.start_study_stopwatch(
-            subject=req.subject,
-            subject_id=req.subject_id,
-            topic_text=req.topic_text,
-            task_id=req.task_id,
-            commit_id=req.commit_id,
-        )
+        try:
+            return mode_manager.start_study_stopwatch(
+                subject=req.subject,
+                subject_id=req.subject_id,
+                topic_text=req.topic_text,
+                task_id=req.task_id,
+                commit_id=req.commit_id,
+            )
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     @router.post("/timers/stopwatch/control")
     async def control_stopwatch(req: StopwatchControlRequest):
-        res = mode_manager.control_study_stopwatch(
-            req.action,
-            label=req.label,
-            subject=req.subject,
-            subject_id=req.subject_id,
-            topic_text=req.topic_text,
-            task_id=req.task_id,
-        )
+        kwargs: Dict[str, Any] = {}
+        for field in ("label", "subject", "subject_id", "topic_text", "task_id"):
+            if field in req.model_fields_set:
+                kwargs[field] = getattr(req, field)
+        try:
+            res = mode_manager.control_study_stopwatch(req.action, **kwargs)
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
         if not res.get("success"):
             raise HTTPException(status_code=400, detail=res.get("message", "Invalid stopwatch control action"))
         return res
@@ -143,7 +154,7 @@ def create_study_router(
                 notes=req.notes,
                 reset_after=req.reset_after,
             )
-        except ValueError as e:
+        except (ValueError, sqlite3.IntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     # ==========================================================
@@ -260,16 +271,27 @@ def create_study_router(
                 target_weekly_min=req.target_weekly_min,
             )
             return {"subject": subj}
-        except Exception as e:
+        except (ValueError, sqlite3.IntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/subjects/{subject_id}")
     async def update_subject(subject_id: int, req: SubjectUpdateRequest):
-        updates = {k: v for k, v in req.model_dump().items() if v is not None}
-        subj = repo.update_subject(subject_id, updates)
+        updates = req.model_dump(exclude_unset=True)
+        try:
+            subj = repo.update_subject(subject_id, updates)
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
         if not subj:
             raise HTTPException(status_code=404, detail="Subject not found.")
         return {"subject": subj}
+
+    @router.delete("/subjects/{subject_id}")
+    async def delete_subject(subject_id: int):
+        ok = repo.delete_subject(subject_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Subject not found.")
+        mode_manager.clear_deleted_context(subject_id=subject_id)
+        return {"deleted": True}
 
     @router.get("/topics")
     async def list_topics():
@@ -277,13 +299,61 @@ def create_study_router(
 
     @router.post("/topics")
     async def upsert_topic(req: TopicUpsertRequest):
-        repo.db.upsert_study_topic(
-            topic=req.topic,
-            subject=req.subject or req.topic,
-            add_minutes=req.add_minutes,
-            status=req.status,
+        clear_subject_id = req.clear_subject or (
+            "subject_id" in req.model_fields_set and req.subject_id is None
         )
-        return {"topics": repo.db.get_study_topics()}
+        try:
+            topics = repo.upsert_topic_details(
+                topic=req.topic,
+                subject=req.subject,
+                subject_id=None if clear_subject_id else req.subject_id,
+                clear_subject_id=clear_subject_id,
+                status=req.status,
+                target_minutes=req.target_minutes,
+                priority=req.priority,
+                notes=req.notes,
+                add_minutes=req.add_minutes,
+            )
+            return {"topics": topics}
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.delete("/topics")
+    async def delete_topic(topic: str = Query(..., min_length=1)):
+        ok = repo.delete_topic(topic)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Topic not found.")
+        return {"deleted": True}
+
+    @router.get("/sessions")
+    async def list_study_sessions(limit: int = Query(default=30, ge=1, le=200)):
+        return {"sessions": repo.list_sessions(limit=limit)}
+
+    @router.post("/sessions")
+    async def create_manual_session(req: SessionManualCreateRequest):
+        import time as _time
+        import uuid as _uuid
+
+        end_ts = _time.time()
+        start_ts = end_ts - (float(req.actual_minutes) * 60.0)
+        try:
+            res = repo.record_session(
+                commit_id=req.commit_id or f"manual_{_uuid.uuid4().hex}",
+                timer_mode="countdown",
+                start_time=start_ts,
+                end_time=end_ts,
+                subject=req.subject,
+                target_minutes=max(1, int(round(req.actual_minutes))),
+                pomodoro_phase="manual",
+                pomodoro_cycle=0,
+                subject_id=req.subject_id,
+                topic_text=req.topic_text,
+                notes=req.notes,
+                completed=True,
+            )
+            return res
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     # ==========================================================
     # TASKS & STUDY PLANNER
@@ -309,15 +379,18 @@ def create_study_router(
                 scheduled_date=req.scheduled_date,
             )
             return {"task": task}
-        except ValueError as e:
+        except (ValueError, sqlite3.IntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/tasks/{task_id}")
     async def update_task(task_id: int, req: TaskUpdateRequest):
-        updates = {k: v for k, v in req.model_dump().items() if v is not None}
+        updates = req.model_dump(exclude_unset=True)
         if "status" in updates and updates["status"] not in ("backlog", "planned", "in_progress", "done"):
             raise HTTPException(status_code=400, detail="Invalid task status.")
-        task = repo.update_task(task_id, updates)
+        try:
+            task = repo.update_task(task_id, updates)
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
         if not task:
             raise HTTPException(status_code=404, detail="Task not found.")
         return {"task": task}
@@ -327,28 +400,45 @@ def create_study_router(
         ok = repo.delete_task(task_id)
         if not ok:
             raise HTTPException(status_code=404, detail="Task not found.")
+        mode_manager.clear_deleted_context(task_id=task_id)
         return {"deleted": True}
 
     @router.get("/planner")
-    async def list_planner(plan_date: Optional[str] = Query(default=None)):
-        return {"blocks": repo.list_plan_blocks(plan_date=plan_date)}
+    async def list_planner(
+        plan_date: Optional[str] = Query(default=None),
+        start_date: Optional[str] = Query(default=None),
+        end_date: Optional[str] = Query(default=None),
+    ):
+        return {
+            "blocks": repo.list_plan_blocks(
+                plan_date=plan_date,
+                start_date=start_date,
+                end_date=end_date,
+            )
+        }
 
     @router.post("/planner")
     async def create_planner_block(req: PlanBlockCreateRequest):
-        block = repo.create_plan_block(
-            plan_date=req.plan_date,
-            title=req.title,
-            start_hhmm=req.start_hhmm,
-            duration_min=req.duration_min,
-            subject_id=req.subject_id,
-            task_id=req.task_id,
-        )
-        return {"block": block}
+        try:
+            block = repo.create_plan_block(
+                plan_date=req.plan_date,
+                title=req.title,
+                start_hhmm=req.start_hhmm,
+                duration_min=req.duration_min,
+                subject_id=req.subject_id,
+                task_id=req.task_id,
+            )
+            return {"block": block}
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/planner/{block_id}")
     async def update_planner_block(block_id: int, req: PlanBlockUpdateRequest):
-        updates = {k: v for k, v in req.model_dump().items() if v is not None}
-        blk = repo.update_plan_block(block_id, updates)
+        updates = req.model_dump(exclude_unset=True)
+        try:
+            blk = repo.update_plan_block(block_id, updates)
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
         if not blk:
             raise HTTPException(status_code=404, detail="Plan block not found.")
         return {"block": blk}
@@ -382,13 +472,16 @@ def create_study_router(
                 entry_date=req.entry_date,
             )
             return {"entry": entry}
-        except ValueError as e:
+        except (ValueError, sqlite3.IntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/journal/{entry_id}")
     async def update_journal(entry_id: int, req: JournalUpdateRequest):
-        updates = {k: v for k, v in req.model_dump().items() if v is not None}
-        entry = repo.update_journal_entry(entry_id, updates)
+        updates = req.model_dump(exclude_unset=True)
+        try:
+            entry = repo.update_journal_entry(entry_id, updates)
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
         if not entry:
             raise HTTPException(status_code=404, detail="Journal entry not found.")
         return {"entry": entry}
@@ -402,46 +495,130 @@ def create_study_router(
 
     @router.get("/flashcards")
     async def list_flashcards(due_only: bool = Query(default=False)):
+        cards = repo.list_flashcards(due_only=due_only, limit=200)
         return {
-            "cards": repo.list_flashcards(due_only=due_only),
+            "cards": cards,
             "due_count": repo.db.count_due_flashcards(),
         }
 
     @router.post("/flashcards")
     async def create_flashcard(req: FlashcardCreateRequest):
+        if not req.topic.strip() or not req.question.strip() or not req.answer.strip():
+            raise HTTPException(status_code=400, detail="Topic, question, and answer are required.")
         cid = study_engine.create_flashcard(req.topic, req.question, req.answer)
-        return {"card": repo.get_flashcard(cid)}
+        return {"card": repo.get_flashcard(cid), "due_count": repo.db.count_due_flashcards()}
+
+    @router.patch("/flashcards/{card_id}")
+    async def update_flashcard(card_id: int, req: FlashcardUpdateRequest):
+        updates = {k: v for k, v in req.model_dump().items() if v is not None}
+        try:
+            card = repo.update_flashcard(card_id, updates)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        if not card:
+            raise HTTPException(status_code=404, detail="Flashcard not found.")
+        return {"card": card, "due_count": repo.db.count_due_flashcards()}
+
+    @router.delete("/flashcards/{card_id}")
+    async def delete_flashcard(card_id: int):
+        ok = repo.delete_flashcard(card_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Flashcard not found.")
+        return {"deleted": True, "due_count": repo.db.count_due_flashcards()}
 
     @router.post("/flashcards/{card_id}/review")
     async def review_flashcard(card_id: int, req: FlashcardReviewRequest):
+        import time as _time
+
         card = repo.get_flashcard(card_id)
         if not card:
             raise HTTPException(status_code=404, detail="Flashcard not found.")
-        import fsrs as _fsrs
-        rating_map = {
-            1: _fsrs.Rating.Again,
-            2: _fsrs.Rating.Hard,
-            3: _fsrs.Rating.Good,
-            4: _fsrs.Rating.Easy,
-        }
+        scheduler_used = "fsrs"
+        next_ts = _time.time() + 86400.0
+        interval_days = 1
         try:
+            import fsrs as _fsrs
+
+            rating_map = {
+                1: _fsrs.Rating.Again,
+                2: _fsrs.Rating.Hard,
+                3: _fsrs.Rating.Good,
+                4: _fsrs.Rating.Easy,
+            }
             f_card = _fsrs.Card.from_json(card["fsrs_json"]) if card.get("fsrs_json") else _fsrs.Card()
+            updated_card, _ = study_engine.fsrs_scheduler.review_card(f_card, rating_map[req.quality])
+            next_ts = updated_card.due.timestamp()
+            interval_days = max(0, round((next_ts - _time.time()) / 86400.0))
+            repo.db.update_flashcard_fsrs(card_id, next_ts, updated_card.to_json(), req.quality)
+            repo.record_flashcard_fsrs_progress(card_id, interval_days)
         except Exception:
-            f_card = _fsrs.Card()
-        updated_card, _ = study_engine.fsrs_scheduler.review_card(f_card, rating_map[req.quality])
-        next_ts = updated_card.due.timestamp()
-        repo.db.update_flashcard_fsrs(card_id, next_ts, updated_card.to_json(), req.quality)
+            scheduler_used = "sm2"
+            sm2_quality = {1: 1, 2: 3, 3: 4, 4: 5}.get(req.quality, 4)
+            sm2 = calculate_sm2(
+                sm2_quality,
+                int(card.get("repetitions") or 0),
+                int(card.get("interval_days") or 1),
+                float(card.get("ease_factor") or 2.5),
+            )
+            repo.db.update_flashcard_sm2(
+                card_id,
+                sm2["ease_factor"],
+                sm2["interval_days"],
+                sm2["repetitions"],
+                req.quality,
+            )
+            updated_after_sm2 = repo.get_flashcard(card_id)
+            next_ts = float(updated_after_sm2["next_review_at"]) if updated_after_sm2 else next_ts
+
         repo.db.upsert_study_topic(topic=card["topic"], correct=(req.quality >= 3))
-        return {"card": repo.get_flashcard(card_id)}
+        return {
+            "card": repo.get_flashcard(card_id),
+            "due_count": repo.db.count_due_flashcards(),
+            "scheduler": scheduler_used,
+            "next_review_at": next_ts,
+        }
 
     @router.get("/notes")
-    async def list_notes(topic: Optional[str] = Query(default=None)):
-        return {"notes": repo.db.get_cornell_notes(topic=topic, limit=30)}
+    async def list_notes(
+        topic: Optional[str] = Query(default=None),
+        subject_id: Optional[int] = Query(default=None),
+        q: Optional[str] = Query(default=None),
+        limit: int = Query(default=50, ge=1, le=200),
+    ):
+        return {"notes": repo.list_cornell_notes(topic=topic, subject_id=subject_id, q=q, limit=limit)}
 
     @router.post("/notes")
     async def create_note(req: CornellCreateRequest):
-        nid = repo.db.add_cornell_note(req.topic, req.cues, req.notes, req.summary)
-        return {"note_id": nid}
+        try:
+            note = repo.create_cornell_note(
+                topic=req.topic,
+                cues=req.cues,
+                notes=req.notes,
+                summary=req.summary,
+                subject_id=req.subject_id,
+                session_id=req.session_id,
+            )
+            return {"note_id": note["id"], "note": note}
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.patch("/notes/{note_id}")
+    async def update_note(note_id: int, req: CornellUpdateRequest):
+        updates = req.model_dump(exclude_unset=True)
+        try:
+            note = repo.update_cornell_note(note_id, updates)
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        if not note:
+            raise HTTPException(status_code=404, detail="Cornell note not found.")
+        return {"note": note}
+
+    @router.delete("/notes/{note_id}")
+    async def delete_note(note_id: int):
+        ok = repo.delete_cornell_note(note_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="Cornell note not found.")
+        return {"deleted": True}
 
     # ==========================================================
     # ANALYTICS, GOALS & ACHIEVEMENTS

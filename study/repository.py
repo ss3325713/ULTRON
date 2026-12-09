@@ -14,6 +14,7 @@ Phase 1 strictly covers:
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
+import re
 import sqlite3
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -578,7 +579,9 @@ class StudyRepository:
                 row = conn.execute(
                     "SELECT * FROM study_sessions WHERE commit_id = ?", (clean_commit,)
                 ).fetchone()
-                return {"duplicate": True, "session": dict(row) if row else None}
+                if not row:
+                    raise
+                return {"duplicate": True, "session": dict(row)}
 
             inserted = conn.execute("SELECT * FROM study_sessions WHERE id = ?", (row_id,)).fetchone()
 
@@ -711,7 +714,22 @@ class StudyRepository:
 
     def update_subject(self, subject_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         allowed = {"name", "color_hex", "icon", "target_weekly_min", "archived", "sort_order"}
-        fields = [(k, updates[k]) for k in allowed if k in updates]
+        fields: List[Tuple[str, Any]] = []
+        for k in allowed:
+            if k not in updates:
+                continue
+            val = updates[k]
+            if k == "name":
+                clean_name = (val or "").strip() if val is None or isinstance(val, str) else str(val).strip()
+                if not clean_name:
+                    raise ValueError("Subject name cannot be blank.")
+                val = clean_name
+            elif k == "color_hex":
+                if not isinstance(val, str) or not re.match(r"^#[0-9a-fA-F]{6}$", val):
+                    raise ValueError("Invalid color_hex; expected #RRGGBB.")
+            elif k in ("icon", "target_weekly_min", "archived", "sort_order") and val is None:
+                raise ValueError(f"{k} cannot be null.")
+            fields.append((k, val))
         if not fields:
             with self._connect() as conn:
                 r = conn.execute("SELECT * FROM study_subjects WHERE id = ?", (subject_id,)).fetchone()
@@ -722,6 +740,69 @@ class StudyRepository:
             conn.execute(f"UPDATE study_subjects SET {set_sql} WHERE id = ?", vals)
             r = conn.execute("SELECT * FROM study_subjects WHERE id = ?", (subject_id,)).fetchone()
             return dict(r) if r else None
+
+    def delete_subject(self, subject_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM study_subjects WHERE id = ?", (subject_id,))
+            return cur.rowcount > 0
+
+    def upsert_topic_details(
+        self,
+        *,
+        topic: str,
+        subject: str = "",
+        subject_id: Optional[int] = None,
+        clear_subject_id: bool = False,
+        status: Optional[str] = None,
+        target_minutes: Optional[int] = None,
+        priority: Optional[int] = None,
+        notes: Optional[str] = None,
+        add_minutes: float = 0.0,
+    ) -> List[Dict[str, Any]]:
+        clean_topic = topic.strip()
+        if not clean_topic:
+            raise ValueError("Topic name is required")
+        subj_label = subject.strip()
+        if subject_id is not None and not clear_subject_id:
+            with self._connect() as conn:
+                sr = conn.execute("SELECT name FROM study_subjects WHERE id = ?", (int(subject_id),)).fetchone()
+                if not sr:
+                    raise ValueError("Referenced subject not found.")
+                if not subj_label:
+                    subj_label = str(sr["name"])
+        self.db.upsert_study_topic(
+            topic=clean_topic,
+            subject=subj_label or clean_topic,
+            add_minutes=add_minutes,
+            status=status,
+        )
+        updates: List[Tuple[str, Any]] = []
+        if clear_subject_id:
+            updates.append(("subject_id", None))
+        elif subject_id is not None:
+            updates.append(("subject_id", int(subject_id)))
+        if subj_label:
+            updates.append(("subject", subj_label))
+        if target_minutes is not None:
+            updates.append(("target_minutes", max(5, int(target_minutes))))
+        if priority is not None:
+            updates.append(("priority", max(1, min(3, int(priority)))))
+        if notes is not None:
+            updates.append(("notes", notes))
+        if updates:
+            set_sql = ", ".join(f"{k} = ?" for k, _ in updates)
+            vals = [v for _, v in updates] + [clean_topic.lower()]
+            with self._connect() as conn:
+                conn.execute(f"UPDATE study_topics SET {set_sql} WHERE lower(topic) = ?", vals)
+        return self.db.get_study_topics()
+
+    def delete_topic(self, topic: str) -> bool:
+        clean = (topic or "").strip()
+        if not clean:
+            return False
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM study_topics WHERE lower(topic) = ?", (clean.lower(),))
+            return cur.rowcount > 0
 
     # ==========================================================
     # TASKS & BACKLOG CRUD
@@ -767,7 +848,24 @@ class StudyRepository:
 
     def update_task(self, task_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         allowed = {"subject_id", "topic_text", "title", "description", "status", "priority", "estimated_pomodoros", "completed_pomodoros", "due_date", "scheduled_date", "position"}
-        fields = [(k, updates[k]) for k in allowed if k in updates]
+        fields: List[Tuple[str, Any]] = []
+        for k in allowed:
+            if k not in updates:
+                continue
+            val = updates[k]
+            if k == "title":
+                clean_title = (val or "").strip() if val is None or isinstance(val, str) else str(val).strip()
+                if not clean_title:
+                    raise ValueError("Task title cannot be blank.")
+                val = clean_title
+            elif k == "topic_text":
+                val = (val or "").strip() if val is None or isinstance(val, str) else str(val).strip()
+            elif k == "status":
+                if val not in ("backlog", "planned", "in_progress", "done"):
+                    raise ValueError("Invalid task status.")
+            elif k in ("description", "due_date", "scheduled_date") and val is None:
+                val = ""
+            fields.append((k, val))
         if "status" in updates:
             if updates["status"] == "done":
                 fields.append(("completed_at", time.time()))
@@ -792,16 +890,26 @@ class StudyRepository:
     # ==========================================================
     # STUDY PLANNER BLOCKS
     # ==========================================================
-    def list_plan_blocks(self, plan_date: Optional[str] = None) -> List[Dict[str, Any]]:
+    def list_plan_blocks(
+        self,
+        plan_date: Optional[str] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             if plan_date:
                 rows = conn.execute(
                     "SELECT * FROM study_plan_blocks WHERE plan_date = ? ORDER BY start_hhmm ASC, id ASC",
                     (plan_date,),
                 ).fetchall()
+            elif start_date and end_date:
+                rows = conn.execute(
+                    "SELECT * FROM study_plan_blocks WHERE plan_date >= ? AND plan_date <= ? ORDER BY plan_date ASC, start_hhmm ASC, id ASC",
+                    (start_date, end_date),
+                ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM study_plan_blocks ORDER BY plan_date ASC, start_hhmm ASC LIMIT 100"
+                    "SELECT * FROM study_plan_blocks ORDER BY plan_date ASC, start_hhmm ASC LIMIT 200"
                 ).fetchall()
             return [dict(r) for r in rows]
 
@@ -814,12 +922,19 @@ class StudyRepository:
         subject_id: Optional[int] = None,
         task_id: Optional[int] = None,
     ) -> Dict[str, Any]:
+        clean_date = (plan_date or "").strip()
+        if not clean_date:
+            raise ValueError("Plan date is required")
+        clean_title = (title or "").strip()
+        if not clean_title:
+            raise ValueError("Plan block title is required")
+        clean_hhmm = (start_hhmm or "").strip() or "09:00"
         now = time.time()
         with self._connect() as conn:
             cur = conn.execute(
                 """INSERT INTO study_plan_blocks (plan_date, subject_id, task_id, title, start_hhmm, duration_min, status, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?)""",
-                (plan_date, subject_id, task_id, title.strip(), start_hhmm, max(5, int(duration_min)), now),
+                (clean_date, subject_id, task_id, clean_title, clean_hhmm, max(5, int(duration_min)), now),
             )
             r = conn.execute("SELECT * FROM study_plan_blocks WHERE id = ?", (cur.lastrowid,)).fetchone()
             return dict(r)
@@ -997,7 +1112,30 @@ class StudyRepository:
     # ==========================================================
     def update_plan_block(self, block_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         allowed = {"plan_date", "subject_id", "task_id", "title", "start_hhmm", "duration_min", "status"}
-        fields = [(k, updates[k]) for k in allowed if k in updates]
+        fields: List[Tuple[str, Any]] = []
+        for k in allowed:
+            if k not in updates:
+                continue
+            val = updates[k]
+            if k == "title":
+                clean_title = (val or "").strip() if val is None or isinstance(val, str) else str(val).strip()
+                if not clean_title:
+                    raise ValueError("Plan block title cannot be blank.")
+                val = clean_title
+            elif k == "plan_date":
+                clean_date = (val or "").strip() if val is None or isinstance(val, str) else str(val).strip()
+                if not clean_date:
+                    raise ValueError("Plan date cannot be blank.")
+                val = clean_date
+            elif k == "start_hhmm":
+                clean_hhmm = (val or "").strip() if val is None or isinstance(val, str) else str(val).strip()
+                if not clean_hhmm:
+                    raise ValueError("Start time cannot be blank.")
+                val = clean_hhmm
+            elif k == "status":
+                if val not in ("scheduled", "completed", "skipped"):
+                    raise ValueError("Invalid plan block status.")
+            fields.append((k, val))
         if not fields:
             with self._connect() as conn:
                 r = conn.execute("SELECT * FROM study_plan_blocks WHERE id = ?", (block_id,)).fetchone()
@@ -1015,8 +1153,37 @@ class StudyRepository:
             return cur.rowcount > 0
 
     def update_journal_entry(self, entry_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        allowed = {"subject_id", "topic_text", "entry_date", "summary", "key_takeaways", "mistakes_or_gaps", "confidence"}
-        fields = [(k, updates[k]) for k in allowed if k in updates]
+        allowed = {
+            "subject_id",
+            "topic_text",
+            "session_id",
+            "cornell_note_id",
+            "entry_date",
+            "summary",
+            "key_takeaways",
+            "mistakes_or_gaps",
+            "confidence",
+        }
+        fields: List[Tuple[str, Any]] = []
+        for k in allowed:
+            if k not in updates:
+                continue
+            val = updates[k]
+            if k == "summary":
+                clean_summary = (val or "").strip() if val is None or isinstance(val, str) else str(val).strip()
+                if not clean_summary:
+                    raise ValueError("Journal summary cannot be blank.")
+                val = clean_summary
+            elif k == "entry_date":
+                clean_date = (val or "").strip() if val is None or isinstance(val, str) else str(val).strip()
+                if not clean_date:
+                    raise ValueError("Entry date cannot be blank.")
+                val = clean_date
+            elif k == "topic_text":
+                val = (val or "").strip() if val is None or isinstance(val, str) else str(val).strip()
+            elif k in ("key_takeaways", "mistakes_or_gaps") and val is None:
+                val = ""
+            fields.append((k, val))
         if not fields:
             with self._connect() as conn:
                 r = conn.execute("SELECT * FROM revision_journal WHERE id = ?", (entry_id,)).fetchone()
@@ -1053,6 +1220,120 @@ class StudyRepository:
         with self._connect() as conn:
             r = conn.execute("SELECT * FROM flashcards WHERE id = ?", (card_id,)).fetchone()
             return dict(r) if r else None
+
+    def update_flashcard(self, card_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        allowed = {"topic", "question", "answer"}
+        fields = [(k, str(updates[k]).strip()) for k in allowed if k in updates and updates[k] is not None]
+        if any(not v for _, v in fields):
+            raise ValueError("Topic, question, and answer cannot be blank.")
+        if not fields:
+            return self.get_flashcard(card_id)
+        set_sql = ", ".join(f"{k} = ?" for k, _ in fields)
+        vals = [v for _, v in fields] + [card_id]
+        with self._connect() as conn:
+            conn.execute(f"UPDATE flashcards SET {set_sql} WHERE id = ?", vals)
+            r = conn.execute("SELECT * FROM flashcards WHERE id = ?", (card_id,)).fetchone()
+            return dict(r) if r else None
+
+    def delete_flashcard(self, card_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM flashcards WHERE id = ?", (card_id,))
+            return cur.rowcount > 0
+
+    def record_flashcard_fsrs_progress(self, card_id: int, interval_days: int):
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE flashcards SET repetitions = COALESCE(repetitions, 0) + 1, interval_days = ? WHERE id = ?",
+                (max(0, int(interval_days)), card_id),
+            )
+
+    def list_cornell_notes(
+        self,
+        *,
+        topic: Optional[str] = None,
+        subject_id: Optional[int] = None,
+        q: Optional[str] = None,
+        limit: int = 50,
+    ) -> List[Dict[str, Any]]:
+        where: List[str] = []
+        params: List[Any] = []
+        if topic and topic.strip():
+            where.append("lower(topic) LIKE ?")
+            params.append(f"%{topic.strip().lower()}%")
+        if subject_id is not None:
+            where.append("subject_id = ?")
+            params.append(int(subject_id))
+        if q and q.strip():
+            needle = f"%{q.strip().lower()}%"
+            where.append("(lower(topic) LIKE ? OR lower(cues) LIKE ? OR lower(notes) LIKE ? OR lower(summary) LIKE ?)")
+            params.extend([needle, needle, needle, needle])
+        where_sql = ("WHERE " + " AND ".join(where)) if where else ""
+        params.append(max(1, min(200, int(limit))))
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM cornell_notes {where_sql} ORDER BY COALESCE(updated_at, created_at) DESC, id DESC LIMIT ?",
+                params,
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_cornell_note(self, note_id: int) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            r = conn.execute("SELECT * FROM cornell_notes WHERE id = ?", (note_id,)).fetchone()
+            return dict(r) if r else None
+
+    def create_cornell_note(
+        self,
+        *,
+        topic: str,
+        cues: str,
+        notes: str,
+        summary: str,
+        subject_id: Optional[int] = None,
+        session_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        clean_topic = topic.strip()
+        if not clean_topic:
+            raise ValueError("Cornell note topic is required.")
+        now = time.time()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """INSERT INTO cornell_notes (topic, cues, notes, summary, subject_id, session_id, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (clean_topic, cues.strip(), notes.strip(), summary.strip(), subject_id, session_id, now, now),
+            )
+            r = conn.execute("SELECT * FROM cornell_notes WHERE id = ?", (cur.lastrowid,)).fetchone()
+            return dict(r)
+
+    def update_cornell_note(self, note_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        allowed = {"topic", "cues", "notes", "summary", "subject_id", "session_id"}
+        fields: List[Tuple[str, Any]] = []
+        for k in allowed:
+            if k in updates:
+                val = updates[k]
+                if k == "topic":
+                    if val is None:
+                        raise ValueError("Cornell note topic cannot be blank.")
+                    if isinstance(val, str):
+                        val = val.strip()
+                        if not val:
+                            raise ValueError("Cornell note topic cannot be blank.")
+                elif isinstance(val, str):
+                    val = val.strip()
+                fields.append((k, val))
+        if not fields:
+            return self.get_cornell_note(note_id)
+        fields.append(("updated_at", time.time()))
+        set_sql = ", ".join(f"{k} = ?" for k, _ in fields)
+        vals = [v for _, v in fields] + [note_id]
+        with self._connect() as conn:
+            conn.execute(f"UPDATE cornell_notes SET {set_sql} WHERE id = ?", vals)
+            r = conn.execute("SELECT * FROM cornell_notes WHERE id = ?", (note_id,)).fetchone()
+            return dict(r) if r else None
+
+    def delete_cornell_note(self, note_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM cornell_notes WHERE id = ?", (note_id,))
+            return cur.rowcount > 0
 
     def list_goals(self) -> List[Dict[str, Any]]:
         with self._connect() as conn:

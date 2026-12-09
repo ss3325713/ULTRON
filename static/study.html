@@ -31,6 +31,10 @@
                 <i class="fa-solid fa-fire" style="color: var(--amber-bright);" aria-hidden="true"></i>
                 <span id="streak-days-text">0d streak</span>
             </span>
+            <button id="scroll-desk-btn" type="button" class="pill-btn" title="Open Study Management Desk">
+                <i class="fa-solid fa-book-open" aria-hidden="true"></i>
+                <span>Study Desk</span>
+            </button>
             <button id="scroll-custom-btn" type="button" class="pill-btn" title="Customize Background & Sound">
                 <i class="fa-solid fa-sliders" aria-hidden="true"></i>
                 <span>Atmosphere</span>
@@ -51,6 +55,7 @@
             <div class="stage-top">
                 <div class="stage-badges">
                     <span id="active-slot-badge" class="badge-soft badge-amber">READY</span>
+                    <span id="active-context-pill" class="badge-soft hidden"></span>
                     <span id="wakelock-badge" class="badge-soft hidden">
                         <i class="fa-solid fa-sun" aria-hidden="true"></i> Screen Awake
                     </span>
@@ -138,6 +143,252 @@
                 </div>
                 <div id="clock-warning-text" class="hidden" style="color: var(--rose-soft); font-weight: 600;">
                     <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> System clock adjusted; paused safely
+                </div>
+            </div>
+        </section>
+
+        <!-- Phase 4 Study Management Desk -->
+        <section id="study-desk-section" class="academia-card" aria-label="Study Management Workspace">
+            <div class="desk-header">
+                <div>
+                    <h2 class="card-title"><i class="fa-solid fa-feather-pointed" style="color:var(--amber); margin-right:0.4rem;" aria-hidden="true"></i>Scholar's Desk</h2>
+                    <div class="brand-sub">Subjects, Backlog, Time-Blocked Planner, Revision Journal, Cornell Notes &amp; Spaced Flashcards</div>
+                </div>
+                <div class="desk-tabs" role="tablist" aria-label="Study Management Sections">
+                    <button type="button" class="desk-tab active" role="tab" aria-selected="true" data-desk-tab="subjects">Subjects &amp; Topics</button>
+                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="tasks">Tasks &amp; Backlog</button>
+                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="planner">Planner</button>
+                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="journal">Revision Journal</button>
+                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="notes">Cornell Notes</button>
+                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="flashcards">Flashcards <span id="fc-due-badge" class="badge-soft" style="margin-left:0.25rem;">0 due</span></button>
+                </div>
+            </div>
+
+            <!-- 4A: Subjects & Topics -->
+            <div id="desk-pane-subjects" class="desk-pane">
+                <div class="desk-two-col">
+                    <div class="desk-subcard">
+                        <div class="desk-subcard-title">Subjects Catalog</div>
+                        <form id="subject-form" class="academia-form-row">
+                            <input id="subj-name-input" type="text" class="academia-field" placeholder="Subject name (e.g. Calculus)" maxlength="60" required>
+                            <input id="subj-color-input" type="color" class="academia-color-field" value="#d99b43" title="Subject color">
+                            <input id="subj-weekly-input" type="number" class="academia-field academia-num-sm" min="15" max="4200" value="300" title="Weekly target (min)">
+                            <button id="subj-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Add Subject</button>
+                            <button id="subj-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel</button>
+                        </form>
+                        <div id="subjects-list" class="mgmt-list"></div>
+                    </div>
+
+                    <div class="desk-subcard">
+                        <div class="card-header">
+                            <div class="desk-subcard-title">Chapters &amp; Topics</div>
+                            <select id="topics-subject-filter" class="academia-select" aria-label="Filter topics by subject"></select>
+                        </div>
+                        <form id="topic-form" class="academia-form-grid">
+                            <input id="topic-name-input" type="text" class="academia-field" placeholder="Chapter / Topic title" maxlength="90" required>
+                            <select id="topic-subject-select" class="academia-select" aria-label="Topic subject"></select>
+                            <select id="topic-priority-select" class="academia-select" aria-label="Topic priority">
+                                <option value="1">High Priority (P1)</option>
+                                <option value="2" selected>Medium Priority (P2)</option>
+                                <option value="3">Low Priority (P3)</option>
+                            </select>
+                            <input id="topic-target-input" type="number" class="academia-field" min="5" max="3000" value="120" title="Target duration (min)" placeholder="Target min">
+                            <select id="topic-status-select" class="academia-select" aria-label="Topic completion status">
+                                <option value="in_progress">In Progress</option>
+                                <option value="revision_needed">Needs Revision</option>
+                                <option value="completed">Completed</option>
+                            </select>
+                            <input id="topic-notes-input" type="text" class="academia-field" placeholder="Brief syllabus note (optional)" maxlength="180">
+                            <div class="form-actions-inline">
+                                <button id="topic-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Save Topic</button>
+                                <button id="topic-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel</button>
+                            </div>
+                        </form>
+                        <div id="topics-list" class="mgmt-list"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 4B: Tasks & Backlog -->
+            <div id="desk-pane-tasks" class="desk-pane hidden">
+                <div class="card-header" style="margin-bottom:0.65rem;">
+                    <div class="preset-row">
+                        <button type="button" class="preset-chip active" data-task-filter="all">All Tasks</button>
+                        <button type="button" class="preset-chip" data-task-filter="backlog">Backlog</button>
+                        <button type="button" class="preset-chip" data-task-filter="planned">Planned</button>
+                        <button type="button" class="preset-chip" data-task-filter="in_progress">In Progress</button>
+                        <button type="button" class="preset-chip" data-task-filter="done">Completed</button>
+                    </div>
+                    <span id="tasks-overdue-badge" class="badge-soft badge-amber">On Track</span>
+                </div>
+
+                <form id="task-form" class="academia-form-grid" style="margin-bottom:0.85rem;">
+                    <input id="task-title-input" type="text" class="academia-field" placeholder="Task title (e.g. Solve Wave Optics Sheet #3)" maxlength="120" required>
+                    <select id="task-subject-select" class="academia-select" aria-label="Task subject"></select>
+                    <input id="task-topic-input" type="text" class="academia-field" placeholder="Chapter / Topic (optional)" maxlength="80">
+                    <select id="task-priority-select" class="academia-select" aria-label="Task priority">
+                        <option value="1">P1 Urgent</option>
+                        <option value="2" selected>P2 Normal</option>
+                        <option value="3">P3 Later</option>
+                    </select>
+                    <select id="task-status-select" class="academia-select" aria-label="Task status">
+                        <option value="backlog">Backlog</option>
+                        <option value="planned">Planned</option>
+                        <option value="in_progress">In Progress</option>
+                        <option value="done">Completed</option>
+                    </select>
+                    <input id="task-est-input" type="number" class="academia-field" min="1" max="20" value="2" title="Estimated Pomodoro blocks">
+                    <label class="inline-date-field"><span>Due</span><input id="task-due-input" type="date" class="academia-field"></label>
+                    <label class="inline-date-field"><span>Plan</span><input id="task-sched-input" type="date" class="academia-field"></label>
+                    <input id="task-desc-input" type="text" class="academia-field" placeholder="Details / sub-steps (optional)" maxlength="240">
+                    <div class="form-actions-inline">
+                        <button id="task-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Add Task</button>
+                        <button id="task-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel</button>
+                    </div>
+                </form>
+                <div id="tasks-list" class="mgmt-list"></div>
+            </div>
+
+            <!-- 4C: Daily & Weekly Study Planner -->
+            <div id="desk-pane-planner" class="desk-pane hidden">
+                <div class="desk-two-col">
+                    <div class="desk-subcard">
+                        <div class="card-header">
+                            <div class="preset-row">
+                                <button type="button" class="preset-chip active" data-planner-view="week">Weekly View</button>
+                                <button type="button" class="preset-chip" data-planner-view="day">Day View</button>
+                            </div>
+                            <div class="form-actions-inline">
+                                <button id="planner-prev-btn" type="button" class="pill-btn btn-mini" title="Previous">&lsaquo;</button>
+                                <button id="planner-today-btn" type="button" class="pill-btn btn-mini">Today</button>
+                                <button id="planner-next-btn" type="button" class="pill-btn btn-mini" title="Next">&rsaquo;</button>
+                            </div>
+                        </div>
+                        <div id="planner-range-label" class="mgmt-item-meta" style="margin-bottom:0.55rem;"></div>
+
+                        <form id="planner-block-form" class="academia-form-grid" style="margin-bottom:0.75rem;">
+                            <input id="plan-title-input" type="text" class="academia-field" placeholder="Planned block title" maxlength="100" required>
+                            <input id="plan-date-input" type="date" class="academia-field" required>
+                            <input id="plan-start-input" type="time" class="academia-field" value="09:00" required>
+                            <input id="plan-dur-input" type="number" class="academia-field" min="5" max="360" value="50" title="Duration (min)">
+                            <select id="plan-subject-select" class="academia-select" aria-label="Block subject"></select>
+                            <select id="plan-task-select" class="academia-select" aria-label="Linked task"></select>
+                            <div class="form-actions-inline">
+                                <button id="plan-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Schedule Block</button>
+                                <button id="plan-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel</button>
+                            </div>
+                        </form>
+                        <div id="planner-schedule-list" class="mgmt-list"></div>
+                    </div>
+
+                    <div class="desk-subcard">
+                        <div class="desk-subcard-title" style="margin-bottom:0.55rem;">
+                            <i class="fa-solid fa-hourglass-end" style="color:var(--amber); margin-right:0.35rem;" aria-hidden="true"></i>Overdue &amp; Upcoming Deadlines (7 Days)
+                        </div>
+                        <div id="planner-deadlines-list" class="deadlines-strip"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 4D: Revision Journal & Completed Study Sessions -->
+            <div id="desk-pane-journal" class="desk-pane hidden">
+                <div class="desk-two-col">
+                    <div class="desk-subcard">
+                        <div class="desk-subcard-title">Completed Study Sessions</div>
+                        <div id="recent-sessions-list" class="mgmt-list" style="margin-bottom:0.85rem;"></div>
+
+                        <div class="desk-subcard-title" style="margin-top:0.65rem;">Record Past Study Session</div>
+                        <form id="manual-session-form" class="academia-form-grid">
+                            <input id="man-sess-subj" type="text" class="academia-field" placeholder="Subject label" maxlength="60">
+                            <select id="man-sess-subject-select" class="academia-select" aria-label="Manual session subject"></select>
+                            <input id="man-sess-topic" type="text" class="academia-field" placeholder="Topic covered" maxlength="80">
+                            <input id="man-sess-minutes" type="number" class="academia-field" min="1" max="600" value="30" title="Minutes studied">
+                            <input id="man-sess-notes" type="text" class="academia-field" placeholder="Session note" maxlength="160">
+                            <button type="submit" class="btn-primary-amber btn-mini-primary">Record Session</button>
+                        </form>
+                    </div>
+
+                    <div class="desk-subcard">
+                        <div class="desk-subcard-title">Revision Reflection Journal</div>
+                        <form id="journal-form" class="academia-form-grid" style="margin-bottom:0.75rem;">
+                            <input id="journal-date-input" type="date" class="academia-field">
+                            <select id="journal-subject-select" class="academia-select" aria-label="Journal subject"></select>
+                            <input id="journal-topic-input" type="text" class="academia-field" placeholder="Topic / Concept" maxlength="80">
+                            <select id="journal-session-select" class="academia-select" aria-label="Linked study session"></select>
+                            <select id="journal-note-select" class="academia-select" aria-label="Linked Cornell note"></select>
+                            <select id="journal-confidence-select" class="academia-select" aria-label="Confidence rating">
+                                <option value="1">Confidence 1/5 (Lost)</option>
+                                <option value="2">Confidence 2/5 (Shaky)</option>
+                                <option value="3" selected>Confidence 3/5 (Steady)</option>
+                                <option value="4">Confidence 4/5 (Clear)</option>
+                                <option value="5">Confidence 5/5 (Mastered)</option>
+                            </select>
+                            <textarea id="journal-summary-input" class="academia-textarea span-full" rows="2" placeholder="What was studied &amp; main reflection..." required></textarea>
+                            <input id="journal-takeaways-input" type="text" class="academia-field span-full" placeholder="Concepts clearly understood" maxlength="260">
+                            <input id="journal-gaps-input" type="text" class="academia-field span-full" placeholder="Difficulties &amp; revision still needed" maxlength="260">
+                            <div class="form-actions-inline">
+                                <button id="journal-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Save Journal Entry</button>
+                                <button id="journal-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel</button>
+                            </div>
+                        </form>
+                        <div id="journal-entries-list" class="mgmt-list"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 4E: Structured Cornell Notes -->
+            <div id="desk-pane-notes" class="desk-pane hidden">
+                <div class="card-header" style="margin-bottom:0.7rem;">
+                    <div class="form-actions-inline" style="flex:1;">
+                        <input id="notes-search-input" type="search" class="academia-field" style="max-width:300px;" placeholder="Search notes by topic, cues, summary...">
+                        <select id="notes-subject-filter" class="academia-select" aria-label="Filter Cornell notes by subject"></select>
+                    </div>
+                </div>
+
+                <form id="cornell-form" class="cornell-editor-box">
+                    <div class="academia-form-row">
+                        <input id="cornell-topic-input" type="text" class="academia-field" placeholder="Lecture / Chapter Topic" maxlength="100" required>
+                        <select id="cornell-subject-select" class="academia-select" aria-label="Note subject"></select>
+                        <select id="cornell-session-select" class="academia-select" aria-label="Note session"></select>
+                    </div>
+                    <div class="cornell-sheet-editor">
+                        <textarea id="cornell-cues-input" class="academia-textarea" rows="5" placeholder="Cues &amp; Recall Questions&#10;• Key formula?&#10;• Why does step 2 hold?"></textarea>
+                        <textarea id="cornell-notes-input" class="academia-textarea" rows="5" placeholder="Main Lecture / Reading Notes&#10;Record definitions, derivations, and worked examples here..."></textarea>
+                    </div>
+                    <textarea id="cornell-summary-input" class="academia-textarea" rows="2" placeholder="Bottom Synthesis Summary (2–3 concise sentences capturing the essence)"></textarea>
+                    <div class="form-actions-inline">
+                        <button id="cornell-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Save Cornell Note</button>
+                        <button id="cornell-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel Edit</button>
+                    </div>
+                </form>
+
+                <div id="cornell-notes-list" class="mgmt-list" style="margin-top:0.9rem;"></div>
+            </div>
+
+            <!-- 4F: Flashcards Review & Deck (FSRS v6 / SM-2 Fallback) -->
+            <div id="desk-pane-flashcards" class="desk-pane hidden">
+                <div class="card-header" style="margin-bottom:0.75rem;">
+                    <div class="form-actions-inline">
+                        <input id="fc-topic-filter" type="search" class="academia-field" style="max-width:220px;" placeholder="Filter topic...">
+                        <button id="fc-due-only-btn" type="button" class="pill-btn btn-mini">Due Only</button>
+                    </div>
+                    <span id="fc-progress-text" class="mgmt-item-meta">Reviewed this sitting: 0</span>
+                </div>
+
+                <div id="fc-review-stage" style="margin-bottom:1rem;"></div>
+
+                <div class="desk-subcard">
+                    <div class="desk-subcard-title">Create or Edit Flashcard</div>
+                    <form id="flashcard-form" class="academia-form-grid" style="margin-bottom:0.75rem;">
+                        <input id="fc-topic-input" type="text" class="academia-field" placeholder="Topic (e.g. Electrostatics)" maxlength="80" required>
+                        <input id="fc-question-input" type="text" class="academia-field" placeholder="Question prompt" maxlength="240" required>
+                        <input id="fc-answer-input" type="text" class="academia-field" placeholder="Concise target answer" maxlength="320" required>
+                        <div class="form-actions-inline">
+                            <button id="fc-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Create Flashcard</button>
+                            <button id="fc-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel</button>
+                        </div>
+                    </form>
+                    <div id="fc-deck-list" class="mgmt-list"></div>
                 </div>
             </div>
         </section>
@@ -231,6 +482,17 @@
             </div>
         </section>
     </main>
+
+    <div id="study-confirm-modal" class="confirm-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+        <div class="confirm-modal-box">
+            <h3 id="confirm-modal-title" class="card-title">Confirm Action</h3>
+            <p id="confirm-modal-msg" class="confirm-modal-copy"></p>
+            <div class="confirm-modal-actions">
+                <button id="confirm-modal-cancel" type="button" class="btn-secondary">Cancel</button>
+                <button id="confirm-modal-ok" type="button" class="btn-danger-solid">Delete</button>
+            </div>
+        </div>
+    </div>
 
     <div id="study-toast" class="toast-banner hidden" role="status" aria-live="polite"></div>
 

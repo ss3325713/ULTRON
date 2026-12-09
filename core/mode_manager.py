@@ -9,6 +9,7 @@ Single authoritative timing coordinator (one `_tick_loop` thread):
 5. Idempotent session commits & overlap-safe analytics via StudyRepository.
 """
 
+import copy
 import threading
 import time
 import uuid
@@ -27,6 +28,8 @@ COUNTDOWN_PRESETS: Dict[str, Dict[str, int]] = {
     "pomodoro_25_5": {"work_sec": 1500, "short_break_sec": 300, "long_break_sec": 900, "target_cycles": 4},
     "deep_50_10": {"work_sec": 3000, "short_break_sec": 600, "long_break_sec": 1200, "target_cycles": 3},
 }
+
+_UNSET = object()
 
 
 class ModeManager:
@@ -392,6 +395,7 @@ class ModeManager:
 
         with self.lock:
             cd = self._countdown
+            prev_cd = copy.deepcopy(cd)
             w_sec = int(work_minutes * 60) if work_minutes else int(preset["work_sec"])
             sb_sec = int(short_break_minutes * 60) if short_break_minutes else int(preset["short_break_sec"])
             lb_sec = int(long_break_minutes * 60) if long_break_minutes else int(preset["long_break_sec"])
@@ -409,30 +413,34 @@ class ModeManager:
             }
             dur_sec = max(5, dur_map[chosen_phase])
 
-            cd.update({
-                "status": "running",
-                "preset_key": preset_key,
-                "phase": chosen_phase,
-                "cycle_index": 1 if chosen_phase in ("work", "custom") else cd.get("cycle_index", 1),
-                "target_cycles": max(1, cycles),
-                "work_sec": w_sec,
-                "short_break_sec": sb_sec,
-                "long_break_sec": lb_sec,
-                "duration_sec": dur_sec,
-                "accumulated_sec": 0.0,
-                "last_resumed_epoch": wall_now,
-                "clock_valid": True,
-                "subject": (subject or cd.get("subject") or "Core Learning").strip(),
-                "subject_id": subject_id if subject_id is not None else cd.get("subject_id"),
-                "topic_text": (topic_text or "").strip(),
-                "task_id": task_id,
-                "active_commit_id": (commit_id or uuid.uuid4().hex) if chosen_phase in ("work", "custom") else "",
-                "_last_resumed_mono": mono_now,
-                "_session_started_epoch": wall_now,
-                "_paused_total_sec": 0.0,
-                "_last_paused_epoch": 0.0,
-            })
-            self._persist_slot_locked(cd, mono_now, wall_now)
+            try:
+                cd.update({
+                    "status": "running",
+                    "preset_key": preset_key,
+                    "phase": chosen_phase,
+                    "cycle_index": 1 if chosen_phase in ("work", "custom") else cd.get("cycle_index", 1),
+                    "target_cycles": max(1, cycles),
+                    "work_sec": w_sec,
+                    "short_break_sec": sb_sec,
+                    "long_break_sec": lb_sec,
+                    "duration_sec": dur_sec,
+                    "accumulated_sec": 0.0,
+                    "last_resumed_epoch": wall_now,
+                    "clock_valid": True,
+                    "subject": (subject or cd.get("subject") or "Core Learning").strip(),
+                    "subject_id": subject_id,
+                    "topic_text": (topic_text or "").strip(),
+                    "task_id": task_id,
+                    "active_commit_id": (commit_id or uuid.uuid4().hex) if chosen_phase in ("work", "custom") else "",
+                    "_last_resumed_mono": mono_now,
+                    "_session_started_epoch": wall_now,
+                    "_paused_total_sec": 0.0,
+                    "_last_paused_epoch": 0.0,
+                })
+                self._persist_slot_locked(cd, mono_now, wall_now)
+            except Exception:
+                self._countdown = prev_cd
+                raise
             snap = {
                 "countdown": self._slot_snapshot_locked(cd, mono_now, wall_now),
                 "stopwatch": self._slot_snapshot_locked(self._stopwatch, mono_now, wall_now),
@@ -446,10 +454,10 @@ class ModeManager:
         self,
         action: str,
         *,
-        subject: Optional[str] = None,
-        subject_id: Optional[int] = None,
-        topic_text: Optional[str] = None,
-        task_id: Optional[int] = None,
+        subject: Any = _UNSET,
+        subject_id: Any = _UNSET,
+        topic_text: Any = _UNSET,
+        task_id: Any = _UNSET,
     ) -> Dict[str, Any]:
         act = (action or "").lower().strip()
         mono_now = time.monotonic()
@@ -457,54 +465,59 @@ class ModeManager:
 
         with self.lock:
             cd = self._countdown
-            if act == "pause":
-                if cd["status"] == "running":
-                    cd["accumulated_sec"] = min(float(cd["duration_sec"]), self._slot_elapsed_locked(cd, mono_now))
-                    cd["status"] = "paused"
+            prev_cd = copy.deepcopy(cd)
+            try:
+                if act == "pause":
+                    if cd["status"] == "running":
+                        cd["accumulated_sec"] = min(float(cd["duration_sec"]), self._slot_elapsed_locked(cd, mono_now))
+                        cd["status"] = "paused"
+                        cd["_last_resumed_mono"] = 0.0
+                        cd["last_resumed_epoch"] = 0.0
+                        cd["_last_paused_epoch"] = wall_now
+                elif act == "resume":
+                    if cd["status"] in ("paused", "idle"):
+                        if cd["status"] == "idle":
+                            cd["accumulated_sec"] = 0.0
+                            cd["_session_started_epoch"] = wall_now
+                            if cd["phase"] in ("work", "custom") and not cd.get("active_commit_id"):
+                                cd["active_commit_id"] = uuid.uuid4().hex
+                        elif cd.get("_last_paused_epoch", 0.0) > 0:
+                            cd["_paused_total_sec"] += max(0.0, wall_now - cd["_last_paused_epoch"])
+                        if not cd.get("_session_started_epoch"):
+                            cd["_session_started_epoch"] = wall_now
+                        cd["status"] = "running"
+                        cd["clock_valid"] = True
+                        cd["_last_resumed_mono"] = mono_now
+                        cd["last_resumed_epoch"] = wall_now
+                        cd["_last_paused_epoch"] = 0.0
+                elif act == "reset":
+                    cd["status"] = "idle"
+                    cd["accumulated_sec"] = 0.0
                     cd["_last_resumed_mono"] = 0.0
                     cd["last_resumed_epoch"] = 0.0
-                    cd["_last_paused_epoch"] = wall_now
-            elif act == "resume":
-                if cd["status"] in ("paused", "idle"):
-                    if cd["status"] == "idle":
-                        cd["accumulated_sec"] = 0.0
-                        cd["_session_started_epoch"] = wall_now
-                        if cd["phase"] in ("work", "custom") and not cd.get("active_commit_id"):
-                            cd["active_commit_id"] = uuid.uuid4().hex
-                    elif cd.get("_last_paused_epoch", 0.0) > 0:
-                        cd["_paused_total_sec"] += max(0.0, wall_now - cd["_last_paused_epoch"])
-                    if not cd.get("_session_started_epoch"):
-                        cd["_session_started_epoch"] = wall_now
-                    cd["status"] = "running"
-                    cd["clock_valid"] = True
-                    cd["_last_resumed_mono"] = mono_now
-                    cd["last_resumed_epoch"] = wall_now
+                    cd["_session_started_epoch"] = 0.0
+                    cd["_paused_total_sec"] = 0.0
                     cd["_last_paused_epoch"] = 0.0
-            elif act == "reset":
-                cd["status"] = "idle"
-                cd["accumulated_sec"] = 0.0
-                cd["_last_resumed_mono"] = 0.0
-                cd["last_resumed_epoch"] = 0.0
-                cd["_session_started_epoch"] = 0.0
-                cd["_paused_total_sec"] = 0.0
-                cd["_last_paused_epoch"] = 0.0
-                cd["clock_valid"] = True
-                cd["active_commit_id"] = ""
-            elif act == "skip_phase":
-                self._advance_countdown_phase_locked(completed_auto=False)
-            elif act == "update_context":
-                if subject is not None:
-                    cd["subject"] = subject.strip() or "Core Learning"
-                if subject_id is not None:
-                    cd["subject_id"] = subject_id
-                if topic_text is not None:
-                    cd["topic_text"] = topic_text.strip()
-                if task_id is not None:
-                    cd["task_id"] = task_id
-            else:
-                return {"success": False, "message": f"Unsupported countdown action: {action}"}
+                    cd["clock_valid"] = True
+                    cd["active_commit_id"] = ""
+                elif act == "skip_phase":
+                    self._advance_countdown_phase_locked(completed_auto=False)
+                elif act == "update_context":
+                    if subject is not _UNSET:
+                        cd["subject"] = (subject or "").strip() or "Core Learning"
+                    if subject_id is not _UNSET:
+                        cd["subject_id"] = subject_id
+                    if topic_text is not _UNSET:
+                        cd["topic_text"] = (topic_text or "").strip()
+                    if task_id is not _UNSET:
+                        cd["task_id"] = task_id
+                else:
+                    return {"success": False, "message": f"Unsupported countdown action: {action}"}
 
-            self._persist_slot_locked(cd, mono_now, wall_now)
+                self._persist_slot_locked(cd, mono_now, wall_now)
+            except Exception:
+                self._countdown = prev_cd
+                raise
             snap = {
                 "countdown": self._slot_snapshot_locked(cd, mono_now, wall_now),
                 "stopwatch": self._slot_snapshot_locked(self._stopwatch, mono_now, wall_now),
@@ -529,23 +542,28 @@ class ModeManager:
 
         with self.lock:
             sw = self._stopwatch
-            sw.update({
-                "status": "running",
-                "accumulated_sec": 0.0,
-                "last_resumed_epoch": wall_now,
-                "clock_valid": True,
-                "subject": (subject or sw.get("subject") or "Core Learning").strip(),
-                "subject_id": subject_id if subject_id is not None else sw.get("subject_id"),
-                "topic_text": (topic_text or "").strip(),
-                "task_id": task_id,
-                "active_commit_id": commit_id or uuid.uuid4().hex,
-                "laps": [],
-                "_last_resumed_mono": mono_now,
-                "_session_started_epoch": wall_now,
-                "_paused_total_sec": 0.0,
-                "_last_paused_epoch": 0.0,
-            })
-            self._persist_slot_locked(sw, mono_now, wall_now)
+            prev_sw = copy.deepcopy(sw)
+            try:
+                sw.update({
+                    "status": "running",
+                    "accumulated_sec": 0.0,
+                    "last_resumed_epoch": wall_now,
+                    "clock_valid": True,
+                    "subject": (subject or sw.get("subject") or "Core Learning").strip(),
+                    "subject_id": subject_id,
+                    "topic_text": (topic_text or "").strip(),
+                    "task_id": task_id,
+                    "active_commit_id": commit_id or uuid.uuid4().hex,
+                    "laps": [],
+                    "_last_resumed_mono": mono_now,
+                    "_session_started_epoch": wall_now,
+                    "_paused_total_sec": 0.0,
+                    "_last_paused_epoch": 0.0,
+                })
+                self._persist_slot_locked(sw, mono_now, wall_now)
+            except Exception:
+                self._stopwatch = prev_sw
+                raise
             snap = {
                 "countdown": self._slot_snapshot_locked(self._countdown, mono_now, wall_now),
                 "stopwatch": self._slot_snapshot_locked(sw, mono_now, wall_now),
@@ -559,11 +577,11 @@ class ModeManager:
         self,
         action: str,
         *,
-        label: Optional[str] = None,
-        subject: Optional[str] = None,
-        subject_id: Optional[int] = None,
-        topic_text: Optional[str] = None,
-        task_id: Optional[int] = None,
+        label: Any = _UNSET,
+        subject: Any = _UNSET,
+        subject_id: Any = _UNSET,
+        topic_text: Any = _UNSET,
+        task_id: Any = _UNSET,
     ) -> Dict[str, Any]:
         act = (action or "").lower().strip()
         mono_now = time.monotonic()
@@ -571,63 +589,69 @@ class ModeManager:
 
         with self.lock:
             sw = self._stopwatch
-            if act == "pause":
-                if sw["status"] == "running":
-                    sw["accumulated_sec"] = self._slot_elapsed_locked(sw, mono_now)
-                    sw["status"] = "paused"
+            prev_sw = copy.deepcopy(sw)
+            try:
+                if act == "pause":
+                    if sw["status"] == "running":
+                        sw["accumulated_sec"] = self._slot_elapsed_locked(sw, mono_now)
+                        sw["status"] = "paused"
+                        sw["_last_resumed_mono"] = 0.0
+                        sw["last_resumed_epoch"] = 0.0
+                        sw["_last_paused_epoch"] = wall_now
+                elif act == "resume":
+                    if sw["status"] in ("paused", "idle"):
+                        if sw["status"] == "idle":
+                            sw["accumulated_sec"] = 0.0
+                            sw["laps"] = []
+                            sw["_session_started_epoch"] = wall_now
+                            sw["active_commit_id"] = uuid.uuid4().hex
+                        elif sw.get("_last_paused_epoch", 0.0) > 0:
+                            sw["_paused_total_sec"] += max(0.0, wall_now - sw["_last_paused_epoch"])
+                        if not sw.get("_session_started_epoch"):
+                            sw["_session_started_epoch"] = wall_now
+                        sw["status"] = "running"
+                        sw["clock_valid"] = True
+                        sw["_last_resumed_mono"] = mono_now
+                        sw["last_resumed_epoch"] = wall_now
+                        sw["_last_paused_epoch"] = 0.0
+                elif act == "reset":
+                    sw["status"] = "idle"
+                    sw["accumulated_sec"] = 0.0
                     sw["_last_resumed_mono"] = 0.0
                     sw["last_resumed_epoch"] = 0.0
-                    sw["_last_paused_epoch"] = wall_now
-            elif act == "resume":
-                if sw["status"] in ("paused", "idle"):
-                    if sw["status"] == "idle":
-                        sw["accumulated_sec"] = 0.0
-                        sw["laps"] = []
-                        sw["_session_started_epoch"] = wall_now
-                        sw["active_commit_id"] = uuid.uuid4().hex
-                    elif sw.get("_last_paused_epoch", 0.0) > 0:
-                        sw["_paused_total_sec"] += max(0.0, wall_now - sw["_last_paused_epoch"])
-                    if not sw.get("_session_started_epoch"):
-                        sw["_session_started_epoch"] = wall_now
-                    sw["status"] = "running"
-                    sw["clock_valid"] = True
-                    sw["_last_resumed_mono"] = mono_now
-                    sw["last_resumed_epoch"] = wall_now
+                    sw["_session_started_epoch"] = 0.0
+                    sw["_paused_total_sec"] = 0.0
                     sw["_last_paused_epoch"] = 0.0
-            elif act == "reset":
-                sw["status"] = "idle"
-                sw["accumulated_sec"] = 0.0
-                sw["_last_resumed_mono"] = 0.0
-                sw["last_resumed_epoch"] = 0.0
-                sw["_session_started_epoch"] = 0.0
-                sw["_paused_total_sec"] = 0.0
-                sw["_last_paused_epoch"] = 0.0
-                sw["clock_valid"] = True
-                sw["laps"] = []
-                sw["active_commit_id"] = ""
-            elif act == "lap":
-                elapsed = round(self._slot_elapsed_locked(sw, mono_now), 2)
-                prev_total = float(sw["laps"][-1]["total_sec"]) if sw.get("laps") else 0.0
-                idx = len(sw.get("laps", [])) + 1
-                sw.setdefault("laps", []).append({
-                    "index": idx,
-                    "total_sec": elapsed,
-                    "split_sec": round(max(0.0, elapsed - prev_total), 2),
-                    "label": (label or f"Lap {idx}")[:40],
-                })
-            elif act == "update_context":
-                if subject is not None:
-                    sw["subject"] = subject.strip() or "Core Learning"
-                if subject_id is not None:
-                    sw["subject_id"] = subject_id
-                if topic_text is not None:
-                    sw["topic_text"] = topic_text.strip()
-                if task_id is not None:
-                    sw["task_id"] = task_id
-            else:
-                return {"success": False, "message": f"Unsupported stopwatch action: {action}"}
+                    sw["clock_valid"] = True
+                    sw["laps"] = []
+                    sw["active_commit_id"] = ""
+                elif act == "lap":
+                    elapsed = round(self._slot_elapsed_locked(sw, mono_now), 2)
+                    prev_total = float(sw["laps"][-1]["total_sec"]) if sw.get("laps") else 0.0
+                    idx = len(sw.get("laps", [])) + 1
+                    lbl = None if label is _UNSET else label
+                    sw.setdefault("laps", []).append({
+                        "index": idx,
+                        "total_sec": elapsed,
+                        "split_sec": round(max(0.0, elapsed - prev_total), 2),
+                        "label": (lbl or f"Lap {idx}")[:40],
+                    })
+                elif act == "update_context":
+                    if subject is not _UNSET:
+                        sw["subject"] = (subject or "").strip() or "Core Learning"
+                    if subject_id is not _UNSET:
+                        sw["subject_id"] = subject_id
+                    if topic_text is not _UNSET:
+                        sw["topic_text"] = (topic_text or "").strip()
+                    if task_id is not _UNSET:
+                        sw["task_id"] = task_id
+                else:
+                    return {"success": False, "message": f"Unsupported stopwatch action: {action}"}
 
-            self._persist_slot_locked(sw, mono_now, wall_now)
+                self._persist_slot_locked(sw, mono_now, wall_now)
+            except Exception:
+                self._stopwatch = prev_sw
+                raise
             snap = {
                 "countdown": self._slot_snapshot_locked(self._countdown, mono_now, wall_now),
                 "stopwatch": self._slot_snapshot_locked(sw, mono_now, wall_now),
@@ -636,6 +660,38 @@ class ModeManager:
 
         self._emit_broadcast({"type": "study_timer_update", "timers": snap})
         return {"success": True, "timers": snap}
+
+    def clear_deleted_context(
+        self,
+        *,
+        subject_id: Optional[int] = None,
+        task_id: Optional[int] = None,
+    ) -> bool:
+        """Clears stale subject_id/task_id from in-memory timer slots after deletion."""
+        if subject_id is None and task_id is None:
+            return False
+        mono_now = time.monotonic()
+        wall_now = time.time()
+        snap: Optional[Dict[str, Any]] = None
+        with self.lock:
+            changed = False
+            for slot in (self._countdown, self._stopwatch):
+                slot_changed = False
+                if subject_id is not None and slot.get("subject_id") == subject_id:
+                    slot["subject_id"] = None
+                    slot_changed = True
+                if task_id is not None and slot.get("task_id") == task_id:
+                    slot["task_id"] = None
+                    slot_changed = True
+                if slot_changed:
+                    self._persist_slot_locked(slot, mono_now, wall_now)
+                    changed = True
+            if changed:
+                snap = self._study_timers_snapshot_locked(mono_now, wall_now)
+        if snap is not None:
+            self._emit_broadcast({"type": "study_timer_update", "timers": snap})
+            return True
+        return False
 
     def commit_timer_session(
         self,

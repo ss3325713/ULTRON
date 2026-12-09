@@ -70,98 +70,111 @@ class StudyPrefsUpdateRequest(BaseModel):
 
 
 class SubjectCreateRequest(BaseModel):
-    name: str
-    color_hex: str = "#d99b43"
-    icon: str = "book"
+    name: str = Field(max_length=120)
+    color_hex: str = Field(default="#d99b43", pattern=r"^#[0-9a-fA-F]{6}$")
+    icon: str = Field(default="book", max_length=40)
     target_weekly_min: int = Field(default=300, ge=15, le=4200)
 
 
 class SubjectUpdateRequest(BaseModel):
-    name: Optional[str] = None
-    color_hex: Optional[str] = None
-    icon: Optional[str] = None
+    name: Optional[str] = Field(default=None, max_length=120)
+    color_hex: Optional[str] = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    icon: Optional[str] = Field(default=None, max_length=40)
     target_weekly_min: Optional[int] = Field(default=None, ge=15, le=4200)
     archived: Optional[int] = Field(default=None, ge=0, le=1)
     sort_order: Optional[int] = None
 
 
 class TopicUpsertRequest(BaseModel):
-    topic: str
-    subject: str = ""
-    status: Optional[str] = None
+    topic: str = Field(max_length=200)
+    subject: str = Field(default="", max_length=120)
+    subject_id: Optional[int] = None
+    clear_subject: bool = False
+    status: Optional[str] = Field(default=None, max_length=40)
+    target_minutes: Optional[int] = Field(default=None, ge=5, le=3000)
+    priority: Optional[int] = Field(default=None, ge=1, le=3)
+    notes: Optional[str] = Field(default=None, max_length=10000)
     add_minutes: float = Field(default=0.0, ge=0.0, le=600.0)
 
 
 class TaskCreateRequest(BaseModel):
-    title: str
+    title: str = Field(max_length=240)
     subject_id: Optional[int] = None
-    topic_text: str = ""
-    description: str = ""
-    status: str = "backlog"  # backlog | planned | in_progress | done
+    topic_text: str = Field(default="", max_length=200)
+    description: str = Field(default="", max_length=10000)
+    status: str = Field(default="backlog", max_length=40)  # backlog | planned | in_progress | done
     priority: int = Field(default=2, ge=1, le=3)
     estimated_pomodoros: int = Field(default=1, ge=1, le=20)
-    due_date: str = ""
-    scheduled_date: str = ""
+    due_date: str = Field(default="", max_length=32)
+    scheduled_date: str = Field(default="", max_length=32)
 
 
 class TaskUpdateRequest(BaseModel):
-    title: Optional[str] = None
+    title: Optional[str] = Field(default=None, max_length=240)
     subject_id: Optional[int] = None
-    topic_text: Optional[str] = None
-    description: Optional[str] = None
-    status: Optional[str] = None
+    topic_text: Optional[str] = Field(default=None, max_length=200)
+    description: Optional[str] = Field(default=None, max_length=10000)
+    status: Optional[str] = Field(default=None, max_length=40)
     priority: Optional[int] = Field(default=None, ge=1, le=3)
     estimated_pomodoros: Optional[int] = Field(default=None, ge=1, le=20)
-    due_date: Optional[str] = None
-    scheduled_date: Optional[str] = None
+    due_date: Optional[str] = Field(default=None, max_length=32)
+    scheduled_date: Optional[str] = Field(default=None, max_length=32)
     position: Optional[int] = None
 
 
 class PlanBlockCreateRequest(BaseModel):
-    plan_date: str
-    title: str
-    start_hhmm: str = "09:00"
+    plan_date: str = Field(max_length=32)
+    title: str = Field(max_length=240)
+    start_hhmm: str = Field(default="09:00", max_length=16)
     duration_min: int = Field(default=25, ge=5, le=360)
     subject_id: Optional[int] = None
     task_id: Optional[int] = None
 
 
 class PlanBlockUpdateRequest(BaseModel):
-    plan_date: Optional[str] = None
-    title: Optional[str] = None
-    start_hhmm: Optional[str] = None
+    plan_date: Optional[str] = Field(default=None, max_length=32)
+    title: Optional[str] = Field(default=None, max_length=240)
+    start_hhmm: Optional[str] = Field(default=None, max_length=16)
     duration_min: Optional[int] = Field(default=None, ge=5, le=360)
-    status: Optional[str] = None
+    status: Optional[str] = Field(default=None, max_length=40)
     subject_id: Optional[int] = None
     task_id: Optional[int] = None
 
 
 class JournalCreateRequest(BaseModel):
-    summary: str
+    summary: str = Field(max_length=10000)
     subject_id: Optional[int] = None
-    topic_text: str = ""
+    topic_text: str = Field(default="", max_length=200)
     session_id: Optional[int] = None
     cornell_note_id: Optional[int] = None
-    key_takeaways: str = ""
-    mistakes_or_gaps: str = ""
+    key_takeaways: str = Field(default="", max_length=10000)
+    mistakes_or_gaps: str = Field(default="", max_length=10000)
     confidence: int = Field(default=3, ge=1, le=5)
-    entry_date: Optional[str] = None
+    entry_date: Optional[str] = Field(default=None, max_length=32)
 
 
 class JournalUpdateRequest(BaseModel):
-    summary: Optional[str] = None
+    summary: Optional[str] = Field(default=None, max_length=10000)
     subject_id: Optional[int] = None
-    topic_text: Optional[str] = None
-    key_takeaways: Optional[str] = None
-    mistakes_or_gaps: Optional[str] = None
+    topic_text: Optional[str] = Field(default=None, max_length=200)
+    session_id: Optional[int] = None
+    cornell_note_id: Optional[int] = None
+    key_takeaways: Optional[str] = Field(default=None, max_length=10000)
+    mistakes_or_gaps: Optional[str] = Field(default=None, max_length=10000)
     confidence: Optional[int] = Field(default=None, ge=1, le=5)
-    entry_date: Optional[str] = None
+    entry_date: Optional[str] = Field(default=None, max_length=32)
 
 
 class FlashcardCreateRequest(BaseModel):
-    topic: str
-    question: str
-    answer: str
+    topic: str = Field(max_length=200)
+    question: str = Field(max_length=5000)
+    answer: str = Field(max_length=10000)
+
+
+class FlashcardUpdateRequest(BaseModel):
+    topic: Optional[str] = Field(default=None, max_length=200)
+    question: Optional[str] = Field(default=None, max_length=5000)
+    answer: Optional[str] = Field(default=None, max_length=10000)
 
 
 class FlashcardReviewRequest(BaseModel):
@@ -169,10 +182,31 @@ class FlashcardReviewRequest(BaseModel):
 
 
 class CornellCreateRequest(BaseModel):
-    topic: str
-    cues: str
-    notes: str
-    summary: str
+    topic: str = Field(max_length=200)
+    cues: str = Field(max_length=10000)
+    notes: str = Field(max_length=20000)
+    summary: str = Field(max_length=10000)
+    subject_id: Optional[int] = None
+    session_id: Optional[int] = None
+
+
+class CornellUpdateRequest(BaseModel):
+    topic: Optional[str] = Field(default=None, max_length=200)
+    cues: Optional[str] = Field(default=None, max_length=10000)
+    notes: Optional[str] = Field(default=None, max_length=20000)
+    summary: Optional[str] = Field(default=None, max_length=10000)
+    subject_id: Optional[int] = None
+    session_id: Optional[int] = None
+
+
+class SessionManualCreateRequest(BaseModel):
+    subject: str
+    actual_minutes: float = Field(ge=1.0, le=600.0)
+    subject_id: Optional[int] = None
+    topic_text: str = ""
+    timer_mode: str = "manual"
+    notes: str = ""
+    commit_id: Optional[str] = None
 
 
 class GoalUpdateRequest(BaseModel):

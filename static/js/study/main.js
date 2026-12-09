@@ -5,6 +5,12 @@ import { initFullscreenController } from './fullscreen.js';
 import { initBackgroundController } from './backgrounds.js';
 import { initAmbientController } from './ambient.js';
 import { initTimersController } from './timers.js';
+import { initSubjectsTopicsController } from './subjects_topics.js';
+import { initTasksPlannerController } from './tasks_planner.js';
+import { initJournalNotesController } from './journal_notes.js';
+import { initFlashcardsController } from './flashcards.js';
+
+const DESK_TAB_KEY = 'ultron_study_desk_tab';
 
 let ws = null;
 let wsReconnectDelay = 1500;
@@ -40,9 +46,60 @@ document.addEventListener('DOMContentLoaded', async () => {
     const fullscreenCtrl = initFullscreenController();
     const bgCtrl = initBackgroundController();
     const ambientCtrl = initAmbientController();
+    const deskTabBtns = Array.from(document.querySelectorAll('[data-desk-tab]'));
+    const deskPaneNames = ['subjects', 'tasks', 'planner', 'journal', 'notes', 'flashcards'];
+    let activeDeskTab = localStorage.getItem(DESK_TAB_KEY) || 'subjects';
+    if (!deskPaneNames.includes(activeDeskTab)) activeDeskTab = 'subjects';
+
+    function switchDeskTab(name) {
+        if (!deskPaneNames.includes(name)) return;
+        activeDeskTab = name;
+        try { localStorage.setItem(DESK_TAB_KEY, activeDeskTab); } catch (e) {}
+        deskTabBtns.forEach((b) => {
+            const on = b.dataset.deskTab === activeDeskTab;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-selected', String(on));
+        });
+        deskPaneNames.forEach((p) => {
+            const pane = document.getElementById(`desk-pane-${p}`);
+            if (pane) pane.classList.toggle('hidden', p !== activeDeskTab);
+        });
+    }
+    deskTabBtns.forEach((btn) => btn.addEventListener('click', () => switchDeskTab(btn.dataset.deskTab)));
+    switchDeskTab(activeDeskTab);
+
+    let subjectsCtrl = null;
+    let tasksPlannerCtrl = null;
+    let journalNotesCtrl = null;
+    let flashcardsCtrl = null;
+
     const timerCtrl = initTimersController({
         onSessionCommitted: () => refreshDashboard(),
     });
+
+    const handleFocusSelect = (ctx) => {
+        timerCtrl.setTimerContext(ctx);
+        const stage = document.getElementById('focus-room-stage');
+        if (stage) stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+
+    subjectsCtrl = initSubjectsTopicsController({
+        onFocusSelect: handleFocusSelect,
+        onCatalogChanged: () => {
+            if (tasksPlannerCtrl) tasksPlannerCtrl.refreshSelectors();
+            if (journalNotesCtrl) journalNotesCtrl.refreshSelectors();
+        },
+    });
+    tasksPlannerCtrl = initTasksPlannerController({
+        getSubjects: () => (subjectsCtrl ? subjectsCtrl.getSubjects() : []),
+        onFocusSelect: handleFocusSelect,
+    });
+    journalNotesCtrl = initJournalNotesController({
+        getSubjects: () => (subjectsCtrl ? subjectsCtrl.getSubjects() : []),
+        onSessionLogged: () => refreshDashboard(),
+        switchDeskTab,
+    });
+    flashcardsCtrl = initFlashcardsController();
 
     async function refreshDashboard() {
         try {
@@ -52,12 +109,26 @@ document.addEventListener('DOMContentLoaded', async () => {
             bgCtrl.loadData(dash.backgrounds, dash.preferences);
             ambientCtrl.applySavedState(dash.preferences);
             updateOverviewHUD(dash.overview);
+            if (subjectsCtrl) subjectsCtrl.loadData(dash.subjects, dash.topics);
+            if (tasksPlannerCtrl) {
+                tasksPlannerCtrl.loadData(dash.tasks, dash.planner_today);
+                await tasksPlannerCtrl.refreshPlanner();
+            }
+            if (journalNotesCtrl) {
+                await journalNotesCtrl.loadData(dash.recent_sessions, dash.journal_recent);
+            }
+            if (flashcardsCtrl) {
+                flashcardsCtrl.updateDueBadge(dash.due_flashcards_count);
+                await flashcardsCtrl.refreshFlashcards();
+            }
         } catch (err) {
             const cached = loadCachedDashboard();
             if (cached) {
                 bgCtrl.loadData(cached.backgrounds, cached.preferences);
                 ambientCtrl.applySavedState(cached.preferences);
                 updateOverviewHUD(cached.overview);
+                if (subjectsCtrl) subjectsCtrl.loadData(cached.subjects, cached.topics);
+                if (tasksPlannerCtrl) tasksPlannerCtrl.loadData(cached.tasks, cached.planner_today);
             }
         }
     }
@@ -101,6 +172,14 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
     }
 
+    const scrollDeskBtn = document.getElementById('scroll-desk-btn');
+    if (scrollDeskBtn) {
+        scrollDeskBtn.addEventListener('click', () => {
+            const target = document.getElementById('study-desk-section');
+            if (target) target.scrollIntoView({ behavior: 'smooth' });
+        });
+    }
+
     const scrollBtn = document.getElementById('scroll-custom-btn');
     if (scrollBtn) {
         scrollBtn.addEventListener('click', () => {
@@ -110,6 +189,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     document.addEventListener('keydown', (ev) => {
+        const confirmOpen = document.getElementById('study-confirm-modal') && !document.getElementById('study-confirm-modal').classList.contains('hidden');
+        if (confirmOpen) return;
         const tag = (ev.target && ev.target.tagName) ? ev.target.tagName.toLowerCase() : '';
         const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || (ev.target && ev.target.isContentEditable);
         const isFocusedControl = tag === 'button' || tag === 'a';
@@ -126,7 +207,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.addEventListener('offline', () => setSocketStatus('offline'));
 
     // Expose safe read-only debug hooks for automated E2E inspection without globals clutter
-    window.__ultronStudy = { fullscreenCtrl, timerCtrl, bgCtrl };
+    window.__ultronStudy = { fullscreenCtrl, timerCtrl, bgCtrl, switchDeskTab };
 
     await refreshDashboard();
     connectWebSocket();

@@ -1,6 +1,7 @@
 /* Synchronized Dual-Mode Study Timer (Countdown/Pomodoro + Stopwatch) UI Controller */
 
 import { apiRequest, showToast } from './api.js';
+import { escapeHtml } from './ui_shared.js';
 
 const TAB_STORAGE_KEY = 'ultron_study_active_tab';
 
@@ -13,18 +14,16 @@ function formatClock(sec) {
     return h > 0 ? `${h}:${p(m)}:${p(s)}` : `${p(m)}:${p(s)}`;
 }
 
-function escapeHtml(str) {
-    return String(str || '').replace(/[&<>"']/g, (ch) => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-    }[ch]));
-}
-
 export function initTimersController({ onSessionCommitted } = {}) {
     let activeTab = localStorage.getItem(TAB_STORAGE_KEY) === 'stopwatch' ? 'stopwatch' : 'countdown';
     let clockOffsetMs = 0;
     let wakeLock = null;
     let selectedPreset = 'pomodoro_25_5';
     let hasHydratedTimers = false;
+    let slotContexts = {
+        countdown: { subject_id: null, topic_text: '', task_id: null },
+        stopwatch: { subject_id: null, topic_text: '', task_id: null },
+    };
 
     let state = {
         countdown: {
@@ -82,6 +81,7 @@ export function initTimersController({ onSessionCommitted } = {}) {
     const lapsList = document.getElementById('stopwatch-laps-list');
     const wakeBadge = document.getElementById('wakelock-badge');
     const clockWarn = document.getElementById('clock-warning-text');
+    const contextPill = document.getElementById('active-context-pill');
 
     function computeSlotLive(slotObj) {
         const acc = Math.max(0, Number(slotObj.accumulated_sec || 0));
@@ -147,6 +147,21 @@ export function initTimersController({ onSessionCommitted } = {}) {
 
         if (clockWarn) {
             clockWarn.classList.toggle('hidden', state.countdown.clock_valid !== false && state.stopwatch.clock_valid !== false);
+        }
+
+        const curCtx = slotContexts[activeTab] || { subject_id: null, topic_text: '', task_id: null };
+        if (contextPill) {
+            const topicLbl = curSlot.topic_text !== undefined ? curSlot.topic_text : curCtx.topic_text;
+            const tId = curSlot.task_id !== undefined ? curSlot.task_id : curCtx.task_id;
+            if (topicLbl || tId) {
+                const parts = [];
+                if (topicLbl) parts.push(`Topic: ${topicLbl}`);
+                if (tId) parts.push(`Task #${tId}`);
+                contextPill.textContent = parts.join(' • ');
+                contextPill.classList.remove('hidden');
+            } else {
+                contextPill.classList.add('hidden');
+            }
         }
 
         if (isCd) {
@@ -218,12 +233,26 @@ export function initTimersController({ onSessionCommitted } = {}) {
         if (typeof timersPayload.server_epoch === 'number') {
             clockOffsetMs = (timersPayload.server_epoch * 1000.0) - Date.now();
         }
-        if (timersPayload.countdown) state.countdown = timersPayload.countdown;
-        if (timersPayload.stopwatch) state.stopwatch = timersPayload.stopwatch;
+        ['countdown', 'stopwatch'].forEach((slotName) => {
+            const s = timersPayload[slotName];
+            if (!s) return;
+            state[slotName] = s;
+            if (!hasHydratedTimers || s.status !== 'idle' || 'task_id' in s || 'topic_text' in s || 'subject_id' in s) {
+                slotContexts[slotName] = {
+                    subject_id: s.subject_id ?? null,
+                    topic_text: s.topic_text || '',
+                    task_id: s.task_id ?? null,
+                };
+            }
+        });
         if (state.countdown.preset_key && (state.countdown.status !== 'idle' || !hasHydratedTimers)) {
             selectedPreset = state.countdown.preset_key;
             presetChips.forEach((c) => c.classList.toggle('active', c.dataset.preset === selectedPreset));
             if (customPanel) customPanel.classList.toggle('hidden', selectedPreset !== 'custom');
+        }
+        const curSlot = activeTab === 'countdown' ? state.countdown : state.stopwatch;
+        if (subjectInput && document.activeElement !== subjectInput && curSlot && curSlot.subject) {
+            subjectInput.value = curSlot.subject;
         }
         hasHydratedTimers = true;
         render();
@@ -233,6 +262,10 @@ export function initTimersController({ onSessionCommitted } = {}) {
     function switchTab(nextTab) {
         activeTab = nextTab === 'stopwatch' ? 'stopwatch' : 'countdown';
         try { localStorage.setItem(TAB_STORAGE_KEY, activeTab); } catch (e) {}
+        const curSlot = activeTab === 'countdown' ? state.countdown : state.stopwatch;
+        if (subjectInput && curSlot) {
+            subjectInput.value = curSlot.subject || 'Core Learning';
+        }
         render();
     }
 
@@ -247,7 +280,14 @@ export function initTimersController({ onSessionCommitted } = {}) {
                     const res = await apiRequest('/api/study/timers/countdown/control', { method: 'POST', json: { action: 'resume' } });
                     applyServerTimers(res.timers);
                 } else {
-                    const body = { preset_key: selectedPreset, subject: subj };
+                    const ctx = slotContexts.countdown;
+                    const body = {
+                        preset_key: selectedPreset,
+                        subject: subj,
+                        subject_id: ctx.subject_id ?? null,
+                        topic_text: ctx.topic_text || '',
+                        task_id: ctx.task_id ?? null,
+                    };
                     if (selectedPreset === 'custom') {
                         body.work_minutes = Math.max(1, parseInt(cfgWork.value || '25', 10));
                         body.short_break_minutes = Math.max(1, parseInt(cfgShort.value || '5', 10));
@@ -265,7 +305,16 @@ export function initTimersController({ onSessionCommitted } = {}) {
                     const res = await apiRequest('/api/study/timers/stopwatch/control', { method: 'POST', json: { action: 'resume' } });
                     applyServerTimers(res.timers);
                 } else {
-                    const snap = await apiRequest('/api/study/timers/stopwatch/start', { method: 'POST', json: { subject: subj } });
+                    const ctx = slotContexts.stopwatch;
+                    const snap = await apiRequest('/api/study/timers/stopwatch/start', {
+                        method: 'POST',
+                        json: {
+                            subject: subj,
+                            subject_id: ctx.subject_id ?? null,
+                            topic_text: ctx.topic_text || '',
+                            task_id: ctx.task_id ?? null,
+                        },
+                    });
                     applyServerTimers(snap);
                 }
             }
@@ -356,8 +405,12 @@ export function initTimersController({ onSessionCommitted } = {}) {
     if (subjectInput) {
         subjectInput.addEventListener('change', () => {
             const subj = subjectInput.value.trim() || 'Core Learning';
-            const url = activeTab === 'countdown' ? '/api/study/timers/countdown/control' : '/api/study/timers/stopwatch/control';
-            apiRequest(url, { method: 'POST', json: { action: 'update_context', subject: subj } }).catch(() => {});
+            const targetTab = activeTab;
+            if (state[targetTab]) state[targetTab].subject = subj;
+            const url = targetTab === 'countdown' ? '/api/study/timers/countdown/control' : '/api/study/timers/stopwatch/control';
+            apiRequest(url, { method: 'POST', json: { action: 'update_context', subject: subj } })
+                .then((res) => { if (res && res.timers) applyServerTimers(res.timers); })
+                .catch(() => {});
         });
     }
 
@@ -370,10 +423,51 @@ export function initTimersController({ onSessionCommitted } = {}) {
         }
     });
 
+    async function setTimerContext(ctx = {}) {
+        const targetTab = activeTab;
+        const cleanSubj = (ctx.subject && String(ctx.subject).trim()) || (subjectInput && subjectInput.value.trim()) || 'Core Learning';
+        const nextCtx = {
+            subject_id: ctx.subject_id ?? null,
+            topic_text: ctx.topic_text || '',
+            task_id: ctx.task_id ?? null,
+        };
+        slotContexts[targetTab] = nextCtx;
+        if (state[targetTab]) {
+            state[targetTab].subject = cleanSubj;
+            state[targetTab].subject_id = nextCtx.subject_id;
+            state[targetTab].topic_text = nextCtx.topic_text;
+            state[targetTab].task_id = nextCtx.task_id;
+        }
+        if (subjectInput && ctx.subject) subjectInput.value = cleanSubj;
+        render();
+        const url = targetTab === 'countdown' ? '/api/study/timers/countdown/control' : '/api/study/timers/stopwatch/control';
+        try {
+            const res = await apiRequest(url, {
+                method: 'POST',
+                json: {
+                    action: 'update_context',
+                    subject: cleanSubj,
+                    subject_id: nextCtx.subject_id,
+                    topic_text: nextCtx.topic_text,
+                    task_id: nextCtx.task_id,
+                },
+            });
+            if (res && res.timers) applyServerTimers(res.timers);
+            showToast(`Focus linked: ${cleanSubj}${nextCtx.topic_text ? ' • ' + nextCtx.topic_text : ''}`);
+        } catch (err) {
+            showToast(err.message);
+        }
+    }
+
     return {
         applyServerTimers,
         handlePrimaryAction,
         switchTab,
+        setTimerContext,
+        getTimerContext: () => ({
+            ...slotContexts[activeTab],
+            subject: (subjectInput && subjectInput.value.trim()) || 'Core Learning',
+        }),
         onPhaseComplete(ev) {
             playGentleChime();
             if (ev && ev.finished_phase) {
