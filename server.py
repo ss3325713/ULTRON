@@ -469,8 +469,8 @@ async def download_ca_cert_endpoint(request: Request):
     )
 
 
-@app.get("/", response_class=HTMLResponse)
-async def get_index(request: Request):
+def _serve_protected_html(request: Request, html_path):
+    """Serves an HTML workspace page with strict Host/Origin, LAN HTTPS & session cookie guards."""
     _validate_host_and_origin(request.headers, allow_cross_origin_nav=True)
     if "token" in request.query_params:
         return JSONResponse(
@@ -493,7 +493,7 @@ async def get_index(request: Request):
     if sec_fetch == "cross-site":
         return JSONResponse({"detail": "Cross-site requests are blocked."}, status_code=403)
 
-    with open(STATIC_DIR / "index.html", "r", encoding="utf-8") as f:
+    with open(html_path, "r", encoding="utf-8") as f:
         html_resp = HTMLResponse(content=f.read())
 
     # Auto-issue strict SameSite=Strict HttpOnly cookie on direct verified local/private-LAN HTTPS entry
@@ -507,6 +507,16 @@ async def get_index(request: Request):
             path="/",
         )
     return html_resp
+
+
+@app.get("/", response_class=HTMLResponse)
+async def get_index(request: Request):
+    return _serve_protected_html(request, STATIC_DIR / "index.html")
+
+
+@app.get("/study", response_class=HTMLResponse)
+async def get_study_space(request: Request):
+    return _serve_protected_html(request, STATIC_DIR / "study.html")
 
 
 @app.get("/video_feed", dependencies=[Depends(require_auth)])

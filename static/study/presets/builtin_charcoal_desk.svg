@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <radialGradient id="softPaper" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#28211b"/>
+      <stop offset="65%" stop-color="#16120f"/>
+      <stop offset="100%" stop-color="#0d0b09"/>
+    </radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#softPaper)"/>
+  <circle cx="960" cy="450" r="460" fill="none" stroke="#d99b43" stroke-opacity="0.08" stroke-width="1.5"/>
+  <circle cx="960" cy="450" r="340" fill="none" stroke="#efe6d5" stroke-opacity="0.06" stroke-width="1"/>
+  <line x1="160" y1="900" x2="1760" y2="900" stroke="#d99b43" stroke-opacity="0.14" stroke-width="1"/>
+</svg>

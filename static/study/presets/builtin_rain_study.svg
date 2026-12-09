@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="nightSky" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#101518"/>
+      <stop offset="50%" stop-color="#171b1e"/>
+      <stop offset="100%" stop-color="#0f0d0b"/>
+    </linearGradient>
+    <radialGradient id="amberCandle" cx="26%" cy="68%" r="48%">
+      <stop offset="0%" stop-color="#dfa04b" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#101518" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#nightSky)"/>
+  <rect width="1920" height="1080" fill="url(#amberCandle)"/>
+  <!-- Tall conservatory mullion frames -->
+  <g stroke="#2a2f32" stroke-width="10" fill="none" opacity="0.55">
+    <rect x="140" y="60" width="1640" height="820" rx="8"/>
+    <line x1="680" y1="60" x2="680" y2="880"/>
+    <line x1="1240" y1="60" x2="1240" y2="880"/>
+    <line x1="140" y1="450" x2="1780" y2="450"/>
+  </g>
+  <!-- Subtle rain streaks -->
+  <g stroke="#9fb5bf" stroke-opacity="0.12" stroke-width="2" stroke-linecap="round">
+    <line x1="320" y1="140" x2="290" y2="270"/><line x1="510" y1="210" x2="480" y2="350"/>
+    <line x1="890" y1="120" x2="860" y2="260"/><line x1="1120" y1="290" x2="1085" y2="430"/>
+    <line x1="1460" y1="160" x2="1430" y2="310"/><line x1="1620" y1="240" x2="1590" y2="390"/>
+  </g>
+  <rect x="0" y="880" width="1920" height="200" fill="#16110d"/>
+</svg>

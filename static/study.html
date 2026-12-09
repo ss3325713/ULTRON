@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ULTRON Study Space</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23110d0a'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Georgia,serif' font-size='38' font-weight='bold' fill='%23d99b43'%3EU%3C/text%3E%3C/svg%3E">
+    <link rel="stylesheet" href="/static/vendor/fa/css/all.min.css">
+    <link rel="stylesheet" href="/static/css/study_space.css">
+</head>
+<body>
+    <header class="study-topbar">
+        <div class="topbar-left">
+            <div class="brand-mark" aria-hidden="true">U</div>
+            <div>
+                <div class="brand-title">ULTRON Study Space</div>
+                <div class="brand-sub">Quiet Sanctuary &bull; Offline-Ready Focus Room</div>
+            </div>
+            <a id="back-companion-link" href="/" class="pill-link" title="Return to Companion Hub">
+                <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+                <span>Companion Hub</span>
+            </a>
+        </div>
+
+        <div class="topbar-right">
+            <span id="study-ws-badge" class="pill-btn" style="cursor: default;">
+                <span id="study-ws-dot" class="status-dot"></span>
+                <span id="study-ws-label">Connecting...</span>
+            </span>
+            <span id="header-streak-pill" class="pill-btn" style="cursor: default;">
+                <i class="fa-solid fa-fire" style="color: var(--amber-bright);" aria-hidden="true"></i>
+                <span id="streak-days-text">0d streak</span>
+            </span>
+            <button id="scroll-custom-btn" type="button" class="pill-btn" title="Customize Background & Sound">
+                <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+                <span>Atmosphere</span>
+            </button>
+            <button id="enter-fullscreen-btn" type="button" class="pill-btn active" title="Full-Screen Study Room (F)">
+                <i class="fa-solid fa-expand" aria-hidden="true"></i>
+                <span>Full-Screen</span>
+            </button>
+        </div>
+    </header>
+
+    <main class="study-shell">
+        <!-- Immersive Focus Sanctuary Stage -->
+        <section id="focus-room-stage" aria-label="Study Room Focus Stage">
+            <div id="bg-image-layer" aria-hidden="true"></div>
+            <div id="bg-overlay-layer" aria-hidden="true"></div>
+
+            <div class="stage-top">
+                <div class="stage-badges">
+                    <span id="active-slot-badge" class="badge-soft badge-amber">READY</span>
+                    <span id="wakelock-badge" class="badge-soft hidden">
+                        <i class="fa-solid fa-sun" aria-hidden="true"></i> Screen Awake
+                    </span>
+                    <span id="preview-mode-badge" class="badge-soft badge-amber hidden">
+                        Unsaved Background Preview
+                    </span>
+                </div>
+                <button id="exit-fullscreen-btn" type="button" aria-label="Exit Full-Screen Study Room">
+                    <i class="fa-solid fa-compress" aria-hidden="true"></i>
+                    <span>Exit Full-Screen (Esc)</span>
+                </button>
+            </div>
+
+            <div class="stage-center">
+                <div class="mode-tabs" role="tablist" aria-label="Study Timing Mode">
+                    <button id="tab-countdown" class="mode-tab" type="button" role="tab" aria-selected="true" data-mode="countdown">
+                        <i class="fa-solid fa-hourglass-half" aria-hidden="true"></i>
+                        <span>Countdown &amp; Pomodoro</span>
+                    </button>
+                    <button id="tab-stopwatch" class="mode-tab" type="button" role="tab" aria-selected="false" data-mode="stopwatch">
+                        <i class="fa-solid fa-stopwatch" aria-hidden="true"></i>
+                        <span>Stopwatch</span>
+                    </button>
+                </div>
+
+                <!-- Live Badge when backgrounded timer is active -->
+                <button id="secondary-timer-pill" type="button" class="secondary-running-pill hidden" title="Switch to other active timer"></button>
+
+                <h1 id="timer-phase-heading" class="phase-heading">Pomodoro Work &bull; Cycle 1 / 4</h1>
+                <div id="study-clock-display" class="clock-display" aria-live="off">25:00</div>
+
+                <div class="subject-bar">
+                    <input id="session-subject-input" type="text" class="academia-input" maxlength="60" placeholder="Subject (e.g. Organic Chemistry)" aria-label="Study session subject" value="Core Learning">
+                </div>
+
+                <!-- Countdown Presets & Custom Inputs -->
+                <div id="countdown-presets-wrap" class="space-y-2" style="display:flex; flex-direction:column; align-items:center; gap:0.65rem; width:100%;">
+                    <div class="preset-row">
+                        <button type="button" class="preset-chip active" data-preset="pomodoro_25_5">Pomodoro 25 / 5 / 15</button>
+                        <button type="button" class="preset-chip" data-preset="deep_50_10">Deep Block 50 / 10 / 20</button>
+                        <button type="button" class="preset-chip" data-preset="custom">Custom Duration</button>
+                    </div>
+                    <div id="custom-cycle-panel" class="custom-cycle-grid hidden">
+                        <label>Work (m)<input id="cfg-work-min" type="number" min="1" max="240" value="25"></label>
+                        <label>Short (m)<input id="cfg-short-min" type="number" min="1" max="60" value="5"></label>
+                        <label>Long (m)<input id="cfg-long-min" type="number" min="1" max="90" value="15"></label>
+                        <label>Rounds<input id="cfg-cycles" type="number" min="1" max="12" value="4"></label>
+                    </div>
+                </div>
+
+                <!-- Shared Controls dynamically bound to visible mode -->
+                <div class="timer-controls">
+                    <button id="btn-timer-primary" type="button" class="btn-primary-amber">
+                        <i class="fa-solid fa-play" aria-hidden="true"></i>
+                        <span id="btn-primary-label">Start Work</span>
+                    </button>
+                    <button id="btn-timer-lap" type="button" class="btn-secondary hidden">
+                        <i class="fa-solid fa-flag" aria-hidden="true"></i>
+                        <span>Lap</span>
+                    </button>
+                    <button id="btn-timer-skip" type="button" class="btn-secondary">
+                        <i class="fa-solid fa-forward-step" aria-hidden="true"></i>
+                        <span>Next Phase</span>
+                    </button>
+                    <button id="btn-timer-commit" type="button" class="btn-secondary hidden">
+                        <i class="fa-solid fa-check" aria-hidden="true"></i>
+                        <span>Finish &amp; Log</span>
+                    </button>
+                    <button id="btn-timer-reset" type="button" class="btn-secondary">
+                        <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
+                        <span>Reset</span>
+                    </button>
+                </div>
+
+                <div id="stopwatch-laps-list" class="laps-list hidden" aria-label="Stopwatch Laps"></div>
+            </div>
+
+            <div class="stage-bottom">
+                <div>
+                    Today's Merged Study: <strong id="today-merged-text" style="color: var(--text-parchment);">0.0</strong> /
+                    <span id="today-goal-text">120</span> min
+                </div>
+                <div class="goal-track" aria-hidden="true">
+                    <div id="today-goal-fill" class="goal-fill"></div>
+                </div>
+                <div id="clock-warning-text" class="hidden" style="color: var(--rose-soft); font-weight: 600;">
+                    <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> System clock adjusted; paused safely
+                </div>
+            </div>
+        </section>
+
+        <!-- Atmosphere & Personalization Drawers -->
+        <section id="atmosphere-panels" class="panels-grid" aria-label="Room Atmosphere & Personalization">
+            <!-- Background Personalization Card -->
+            <div class="academia-card">
+                <div class="card-header">
+                    <h2 class="card-title"><i class="fa-solid fa-image" style="color: var(--amber); margin-right: 0.4rem;" aria-hidden="true"></i>Study Backdrop</h2>
+                    <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+                        <input id="bg-file-input" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="hidden">
+                        <button id="bg-upload-choose-btn" type="button" class="pill-btn">
+                            <i class="fa-solid fa-upload" aria-hidden="true"></i> Upload Image
+                        </button>
+                        <button id="bg-reset-btn" type="button" class="pill-btn">Reset Default</button>
+                    </div>
+                </div>
+
+                <div id="bg-preview-bar" class="hidden" style="display:flex; align-items:center; justify-content:space-between; gap:0.6rem; padding:0.55rem 0.75rem; border-radius:0.75rem; background:rgba(217,155,67,0.12); border:1px solid var(--border-brass); font-size:0.76rem;">
+                    <span id="bg-preview-filename">Previewing local image...</span>
+                    <div style="display:flex; gap:0.4rem;">
+                        <button id="bg-preview-apply-btn" type="button" class="btn-primary-amber" style="padding:0.35rem 0.85rem; font-size:0.74rem;">Apply &amp; Save</button>
+                        <button id="bg-preview-cancel-btn" type="button" class="btn-secondary" style="padding:0.35rem 0.75rem; font-size:0.74rem;">Cancel</button>
+                    </div>
+                </div>
+
+                <div id="bg-thumbs-grid" class="bg-thumbs-grid" aria-label="Background Choices"></div>
+
+                <div class="sliders-grid">
+                    <label class="slider-field">
+                        <span>Brightness (<strong id="val-bg-bright">75%</strong>)</span>
+                        <input id="ctrl-bg-brightness" type="range" min="25" max="115" value="75">
+                    </label>
+                    <label class="slider-field">
+                        <span>Warm Dimmer (<strong id="val-bg-overlay">55%</strong>)</span>
+                        <input id="ctrl-bg-overlay" type="range" min="15" max="85" value="55">
+                    </label>
+                    <label class="slider-field">
+                        <span>Position X (<strong id="val-bg-posx">50%</strong>)</span>
+                        <input id="ctrl-bg-posx" type="range" min="0" max="100" value="50">
+                    </label>
+                    <label class="slider-field">
+                        <span>Position Y (<strong id="val-bg-posy">50%</strong>)</span>
+                        <input id="ctrl-bg-posy" type="range" min="0" max="100" value="50">
+                    </label>
+                </div>
+
+                <div style="display:flex; align-items:center; justify-content:space-between; font-size:0.76rem; color:var(--text-muted);">
+                    <span>Display Fit</span>
+                    <select id="ctrl-bg-fit" class="academia-select" aria-label="Background display fit mode">
+                        <option value="cover">Cover (Fill Frame)</option>
+                        <option value="contain">Contain (Full Image)</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Ambient Soundscape Card -->
+            <div class="academia-card">
+                <div class="card-header">
+                    <h2 class="card-title"><i class="fa-solid fa-headphones" style="color: var(--amber); margin-right: 0.4rem;" aria-hidden="true"></i>Ambient Study Acoustics</h2>
+                    <span id="ambient-status-label" style="font-size:0.72rem; color:var(--text-muted);">Muted</span>
+                </div>
+                <p style="margin:0; font-size:0.76rem; color:var(--text-muted); line-height:1.45;">
+                    Generated locally in your browser via Web Audio API—works completely offline and never auto-plays until clicked.
+                </p>
+
+                <div class="ambient-grid">
+                    <button type="button" class="sound-btn active" data-sound="none">
+                        <i class="fa-solid fa-volume-xmark" aria-hidden="true"></i> Quiet Room
+                    </button>
+                    <button type="button" class="sound-btn" data-sound="rain">
+                        <i class="fa-solid fa-cloud-rain" aria-hidden="true"></i> Conservatory Rain
+                    </button>
+                    <button type="button" class="sound-btn" data-sound="fireplace">
+                        <i class="fa-solid fa-fire-flame-curved" aria-hidden="true"></i> Hearth Crackle
+                    </button>
+                    <button type="button" class="sound-btn" data-sound="brown">
+                        <i class="fa-solid fa-wave-square" aria-hidden="true"></i> Warm Brown Noise
+                    </button>
+                </div>
+
+                <label class="slider-field">
+                    <span>Ambient Volume (<strong id="val-ambient-vol">35%</strong>)</span>
+                    <input id="ctrl-ambient-volume" type="range" min="0" max="100" value="35">
+                </label>
+
+                <div style="font-size:0.72rem; color:var(--text-dim); border-top:1px solid var(--border-soft); padding-top:0.55rem;">
+                    Shortcuts: <strong>Space</strong> Play/Pause &bull; <strong>F</strong> Full-Screen &bull; <strong>Esc</strong> Exit Full-Screen
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <div id="study-toast" class="toast-banner hidden" role="status" aria-live="polite"></div>
+
+    <script type="module" src="/static/js/study/main.js"></script>
+</body>
+</html>
