@@ -10,7 +10,15 @@ import httpx
 from typing import Dict, Any, List, Optional
 from google import genai
 from google.genai import types
-from config import GEMINI_API_KEY, GEMINI_MODEL, OLLAMA_BASE_URL, OLLAMA_MODEL, USER_NAME
+from config import (
+    ENABLE_DESKTOP_CONTROL,
+    ENABLE_OLLAMA,
+    GEMINI_API_KEY,
+    GEMINI_MODEL,
+    OLLAMA_BASE_URL,
+    OLLAMA_MODEL,
+    USER_NAME,
+)
 from memory.db import MemoryDB
 from memory.learner import ActivityLearner
 from core.tool_builder import ToolBuilder
@@ -505,7 +513,7 @@ class UltronBrain:
             self._record_interaction(user_message, reply)
             return {"reply": reply, "action": action_data, "emotion": "informative"}
 
-        # C. Compound: Play Media AND Schedule Post-Playback Action
+        # C. Compound: Play Media AND Schedule Post-Playback Action (local desktop automation only)
         # e.g. "play faded and turn off the computer after the song is played"
         compound_play = re.search(
             r"^(play\s+.+?)\s+and\s+(turn\s+off\s+.*|shut\s+down\s+.*|sleep\s+.*|lock\s+.*|close\s+.*)",
@@ -517,6 +525,10 @@ class UltronBrain:
         )
 
         if compound_play or post_media_only:
+            if not ENABLE_DESKTOP_CONTROL:
+                reply = f"Media playback and desktop power scheduling are only available in local desktop mode, {USER_NAME}."
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": {"type": "desktop_disabled"}, "emotion": "informative"}
             play_res = None
             song_name = "the song"
             action_str = compound_play.group(2) if compound_play else post_media_only.group(1)
@@ -583,8 +595,12 @@ class UltronBrain:
         if is_delayed_request and delay_seconds is not None:
             time_str = f"{delay_seconds // 60} minutes" if delay_seconds >= 60 else f"{delay_seconds} seconds"
 
-            # 1. Power Actions
+            # 1. Power Actions (local host only)
             if any(w in lowered for w in ["turn off", "shut down", "power off", "shutdown", "poweroff"]):
+                if not ENABLE_DESKTOP_CONTROL:
+                    reply = f"Desktop power automation is only available in local desktop mode, {USER_NAME}."
+                    self._record_interaction(user_message, reply)
+                    return {"reply": reply, "action": {"type": "desktop_disabled"}, "emotion": "informative"}
                 sched_task = self.scheduler.schedule_delay(
                     name="Turn off computer",
                     delay_seconds=delay_seconds,
@@ -596,6 +612,10 @@ class UltronBrain:
                 return {"reply": reply, "action": action_data, "emotion": "active"}
 
             if any(w in lowered for w in ["sleep", "suspend"]):
+                if not ENABLE_DESKTOP_CONTROL:
+                    reply = f"Desktop sleep scheduling is only available in local desktop mode, {USER_NAME}."
+                    self._record_interaction(user_message, reply)
+                    return {"reply": reply, "action": {"type": "desktop_disabled"}, "emotion": "informative"}
                 sched_task = self.scheduler.schedule_delay(
                     name="Sleep computer",
                     delay_seconds=delay_seconds,
@@ -607,6 +627,10 @@ class UltronBrain:
                 return {"reply": reply, "action": action_data, "emotion": "active"}
 
             if any(w in lowered for w in ["lock screen", "lock the screen", "lock session"]):
+                if not ENABLE_DESKTOP_CONTROL:
+                    reply = f"Screen lock scheduling is only available in local desktop mode, {USER_NAME}."
+                    self._record_interaction(user_message, reply)
+                    return {"reply": reply, "action": {"type": "desktop_disabled"}, "emotion": "informative"}
                 sched_task = self.scheduler.schedule_delay(
                     name="Lock screen",
                     delay_seconds=delay_seconds,
@@ -617,9 +641,13 @@ class UltronBrain:
                 self._record_interaction(user_message, reply)
                 return {"reply": reply, "action": action_data, "emotion": "active"}
 
-            # 2. Close App Delayed
+            # 2. Close App Delayed (local host only)
             close_app_m = re.search(r"\bclose\s+(?:the\s+)?([a-zA-Z0-9\s]+?)\s+(?:in|after)\s+\d+", lowered)
             if close_app_m:
+                if not ENABLE_DESKTOP_CONTROL:
+                    reply = f"App control scheduling is only available in local desktop mode, {USER_NAME}."
+                    self._record_interaction(user_message, reply)
+                    return {"reply": reply, "action": {"type": "desktop_disabled"}, "emotion": "informative"}
                 tgt = close_app_m.group(1).strip()
                 sched_task = self.scheduler.schedule_delay(
                     name=f"Close {tgt}",
@@ -632,9 +660,13 @@ class UltronBrain:
                 self._record_interaction(user_message, reply)
                 return {"reply": reply, "action": action_data, "emotion": "active"}
 
-            # 3. Open App Delayed
+            # 3. Open App Delayed (local host only)
             open_app_m = re.search(r"\b(?:open|launch)\s+(?:the\s+)?([a-zA-Z0-9\s]+?)\s+(?:in|after)\s+\d+", lowered)
             if open_app_m:
+                if not ENABLE_DESKTOP_CONTROL:
+                    reply = f"App launching scheduling is only available in local desktop mode, {USER_NAME}."
+                    self._record_interaction(user_message, reply)
+                    return {"reply": reply, "action": {"type": "desktop_disabled"}, "emotion": "informative"}
                 tgt = open_app_m.group(1).strip()
                 sched_task = self.scheduler.schedule_delay(
                     name=f"Open {tgt}",
@@ -662,10 +694,10 @@ class UltronBrain:
                 self._record_interaction(user_message, reply)
                 return {"reply": reply, "action": action_data, "emotion": "active"}
 
-            # 5. Arbitrary Ultron Command Delayed
+            # 5. Arbitrary Ultron Command Delayed (local host automation mode only)
             clean_cmd = re.sub(r"\b(?:in|after)\s+\d+(?:\.\d+)?\s*(?:second|sec|minute|min|hour|hr)s?\b", "", lowered).strip()
             clean_cmd = re.sub(r"^(?:please|can you|schedule)?\s*", "", clean_cmd).strip()
-            if clean_cmd:
+            if ENABLE_DESKTOP_CONTROL and clean_cmd:
                 sched_task = self.scheduler.schedule_delay(
                     name=f"Execute: {clean_cmd}",
                     delay_seconds=delay_seconds,
@@ -677,6 +709,68 @@ class UltronBrain:
                 self._record_interaction(user_message, reply)
                 return {"reply": reply, "action": action_data, "emotion": "active"}
 
+        # Desktop automation, local apps, media, and webcam capture require ENABLE_DESKTOP_CONTROL
+        if ENABLE_DESKTOP_CONTROL:
+            desktop_res = self._try_desktop_intents(user_message, lowered)
+            if desktop_res:
+                return desktop_res
+
+        # 3. ACTION: Web Search (safe in both local and cloud modes)
+        search_match = re.search(r"\b(?:search(?:\s+the\s+web)?(?:\s+for)?|look\s+up|google)\s+(.+)", lowered)
+        if search_match or lowered.startswith("what is the latest") or lowered.startswith("news on"):
+            query = search_match.group(1).strip() if search_match else lowered
+            query = re.sub(r"\b(?:please|can you|for me)\b", "", query).strip()
+            res = self.executor.search_web(query, max_results=3)
+
+            # Summarize results with Gemini
+            results_text = "\n".join([f"- {r['title']}: {r['snippet']}" for r in res.get("results", [])])
+            summary_prompt = f"{SYSTEM_PERSONA}\nUser asked to search for: '{query}'\nWeb Results:\n{results_text}\nSummarize this concisely for {USER_NAME} in 2 natural sentences:\nULTRON:"
+            summary = self._call_gemini(summary_prompt) or f"I searched the web for {query}. Top results are displayed on your dashboard."
+
+            action_data = {"type": "web_search", "query": query, "details": res}
+            self._record_interaction(user_message, summary)
+            return {"reply": summary, "action": action_data, "emotion": "informative"}
+
+        # 4. ACTION: System Telemetry / Hardware Health (local host only)
+        if ENABLE_DESKTOP_CONTROL and any(w in lowered for w in ["battery", "ram", "cpu", "system health", "hardware status", "how is my laptop"]):
+            health = self.executor.get_system_health()
+            if health.get("success"):
+                batt = health["battery"]["percent"]
+                plugged = "charging" if health["battery"]["plugged"] else "on battery"
+                reply = f"System is in good shape, {USER_NAME}. CPU is at {health['cpu_percent']}%, RAM at {health['ram_percent']}%, and battery is at {batt}% ({plugged})."
+                action_data = {"type": "system_health", "details": health}
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": action_data, "emotion": "informative"}
+
+        # 5. ACTION: Dynamic Tool Synthesis (local host only)
+        if ENABLE_DESKTOP_CONTROL and any(w in lowered for w in ["build a tool", "create a tool", "make a script", "build a script", "generate a widget"]):
+            tool_res = self._handle_tool_intent(user_message)
+            if tool_res.get("success"):
+                response_text = f"I've built the tool `{tool_res['tool_name']}` for you in `tools/custom/`! Check your dashboard."
+                action_data = {"type": "tool_created", "tool": tool_res}
+                self._record_interaction(user_message, response_text)
+                return {"reply": response_text, "action": action_data, "emotion": "proud"}
+
+        # 5B. ACTION: Live Camera Snapshot Analysis (local webcam only)
+        if re.search(r"\b(?:analyze\s+(?:the\s+)?camera|look\s+at\s+(?:the\s+)?camera|what(?:'s|\s+is)\s+on\s+(?:the\s+)?camera|scan\s+from\s+camera|solve\s+(?:what's\s+)?on\s+camera)\b", lowered):
+            if not ENABLE_DESKTOP_CONTROL:
+                reply = f"Live host webcam capture is only available in local desktop mode, {USER_NAME}. Upload an image directly to inspect it in cloud mode."
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": {"type": "camera_off"}, "emotion": "informative"}
+            if not self.vision_detector or not self.vision_detector.get_state().get("camera_active"):
+                reply = f"Live camera is currently turned off for your privacy, {USER_NAME}. Click Live Camera to turn it on, or upload an image directly using the upload button!"
+                self._record_interaction(user_message, reply)
+                return {"reply": reply, "action": {"type": "camera_off"}, "emotion": "informative"}
+            raw_jpg = self.vision_detector.get_raw_jpeg() or self.vision_detector.get_jpeg()
+            if not raw_jpg:
+                reply = f"Camera is warming up—give it a second or try clicking Analyze Frame, {USER_NAME}."
+                return {"reply": reply, "action": None, "emotion": "calm"}
+            return self.analyze_image(raw_jpg, mime_type="image/jpeg", user_prompt=user_message)
+
+        return None
+
+    def _try_desktop_intents(self, user_message: str, lowered: str) -> Optional[Dict[str, Any]]:
+        """Executes local desktop media, window, and application automation when ENABLE_DESKTOP_CONTROL is True."""
         # 1. ACTION: YouTube Deep In-App Playback
         yt_play_match = re.search(
             r"(?:open\s+youtube\s+(?:and\s+)?play\s+(?:the\s+video\s+)?(?:of\s+)?(.+)|play\s+(?:the\s+video\s+)?(?:of\s+)?(.+?)\s+on\s+youtube|play\s+(.+?)\s+video(?:\s+on\s+youtube)?|youtube\s+play\s+(.+))",
@@ -815,54 +909,6 @@ class UltronBrain:
             action_data = {"type": "app_control", "action": "close", "details": res}
             self._record_interaction(user_message, reply)
             return {"reply": reply, "action": action_data, "emotion": "active"}
-
-        # 3. ACTION: Web Search
-        search_match = re.search(r"\b(?:search(?:\s+the\s+web)?(?:\s+for)?|look\s+up|google)\s+(.+)", lowered)
-        if search_match or lowered.startswith("what is the latest") or lowered.startswith("news on"):
-            query = search_match.group(1).strip() if search_match else lowered
-            query = re.sub(r"\b(?:please|can you|for me)\b", "", query).strip()
-            res = self.executor.search_web(query, max_results=3)
-
-            # Summarize results with Gemini
-            results_text = "\n".join([f"- {r['title']}: {r['snippet']}" for r in res.get("results", [])])
-            summary_prompt = f"{SYSTEM_PERSONA}\nUser asked to search for: '{query}'\nWeb Results:\n{results_text}\nSummarize this concisely for {USER_NAME} in 2 natural sentences:\nULTRON:"
-            summary = self._call_gemini(summary_prompt) or f"I searched the web for {query}. Top results are displayed on your dashboard."
-
-            action_data = {"type": "web_search", "query": query, "details": res}
-            self._record_interaction(user_message, summary)
-            return {"reply": summary, "action": action_data, "emotion": "informative"}
-
-        # 4. ACTION: System Telemetry / Hardware Health
-        if any(w in lowered for w in ["battery", "ram", "cpu", "system health", "hardware status", "how is my laptop"]):
-            health = self.executor.get_system_health()
-            if health.get("success"):
-                batt = health["battery"]["percent"]
-                plugged = "charging" if health["battery"]["plugged"] else "on battery"
-                reply = f"System is in good shape, {USER_NAME}. CPU is at {health['cpu_percent']}%, RAM at {health['ram_percent']}%, and battery is at {batt}% ({plugged})."
-                action_data = {"type": "system_health", "details": health}
-                self._record_interaction(user_message, reply)
-                return {"reply": reply, "action": action_data, "emotion": "informative"}
-
-        # 5. ACTION: Dynamic Tool Synthesis
-        if any(w in lowered for w in ["build a tool", "create a tool", "make a script", "build a script", "generate a widget"]):
-            tool_res = self._handle_tool_intent(user_message)
-            if tool_res.get("success"):
-                response_text = f"I've built the tool `{tool_res['tool_name']}` for you in `tools/custom/`! Check your dashboard."
-                action_data = {"type": "tool_created", "tool": tool_res}
-                self._record_interaction(user_message, response_text)
-                return {"reply": response_text, "action": action_data, "emotion": "proud"}
-
-        # 5B. ACTION: Live Camera Snapshot Analysis (only if Live Camera is active)
-        if re.search(r"\b(?:analyze\s+(?:the\s+)?camera|look\s+at\s+(?:the\s+)?camera|what(?:'s|\s+is)\s+on\s+(?:the\s+)?camera|scan\s+from\s+camera|solve\s+(?:what's\s+)?on\s+camera)\b", lowered):
-            if not self.vision_detector or not self.vision_detector.get_state().get("camera_active"):
-                reply = f"Live camera is currently turned off for your privacy, {USER_NAME}. Click Live Camera to turn it on, or upload an image directly using the upload button!"
-                self._record_interaction(user_message, reply)
-                return {"reply": reply, "action": {"type": "camera_off"}, "emotion": "informative"}
-            raw_jpg = self.vision_detector.get_raw_jpeg() or self.vision_detector.get_jpeg()
-            if not raw_jpg:
-                reply = f"Camera is warming up—give it a second or try clicking Analyze Frame, {USER_NAME}."
-                return {"reply": reply, "action": None, "emotion": "calm"}
-            return self.analyze_image(raw_jpg, mime_type="image/jpeg", user_prompt=user_message)
 
         return None
 
@@ -1099,6 +1145,8 @@ ULTRON:"""
         return None
 
     def _call_ollama(self, prompt: str) -> Optional[str]:
+        if not ENABLE_OLLAMA:
+            return None
         try:
             resp = httpx.post(
                 f"{OLLAMA_BASE_URL}/api/generate",
@@ -1129,7 +1177,7 @@ ULTRON:"""
             except Exception as e:
                 print(f"[Brain] Gemini stream error (falling back to Ollama): {e}")
 
-        if not yielded:
+        if not yielded and ENABLE_OLLAMA:
             try:
                 with httpx.stream(
                     "POST",

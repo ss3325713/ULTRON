@@ -21,7 +21,7 @@ import time
 import wave
 from typing import Any, Callable, Dict, List, Optional, Tuple
 import edge_tts
-from config import MODELS_DIR
+from config import IS_CLOUD_DEPLOYMENT, MODELS_DIR, SPEAKER_OUTPUT_TARGET
 
 PIPER_MODEL_PATH = MODELS_DIR / "piper" / "en_US-lessac-medium.onnx"
 DEFAULT_VOICE = "en-US-BrianMultilingualNeural"
@@ -202,8 +202,10 @@ def extract_spoken_lead(clean_text: str, max_chars: int = 360) -> str:
 
 
 class Speaker:
-    def __init__(self, voice: str = DEFAULT_VOICE, output_target: str = "browser"):
+    def __init__(self, voice: str = DEFAULT_VOICE, output_target: str = SPEAKER_OUTPUT_TARGET):
         self.voice = voice
+        if IS_CLOUD_DEPLOYMENT and output_target not in ("browser", "mute"):
+            output_target = "browser"
         self.output_target = output_target  # "browser", "laptop", "both", "mute"
         self.lock = threading.Lock()
         self.state_lock = threading.Lock()
@@ -257,6 +259,8 @@ class Speaker:
         self.voice = voice_name
 
     def set_output_target(self, target: str):
+        if IS_CLOUD_DEPLOYMENT and target not in ("browser", "mute"):
+            target = "browser"
         self.output_target = target
         print(f"[Speaker] Audio output routed to: {target}")
 
@@ -384,7 +388,7 @@ class Speaker:
         self._log_event("first_chunk_ready", utterance_id=uid, latency_ms=round(elapsed_ms, 1))
 
     def _play_local_laptop(self, audio_bytes: bytes):
-        if not audio_bytes:
+        if not audio_bytes or IS_CLOUD_DEPLOYMENT:
             return
         try:
             subprocess.run(

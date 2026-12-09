@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ULTRON | Private Sign In</title>
+    <style>
+        :root {
+            --bg-walnut: #110d0a;
+            --bg-surface: rgba(27, 20, 15, 0.9);
+            --border-amber: rgba(217, 155, 67, 0.28);
+            --accent-amber: #d99b43;
+            --accent-amber-soft: #efc27c;
+            --text-cream: #f5e8d0;
+            --text-muted: #b5a38d;
+            --danger: #f87171;
+        }
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            color: var(--text-cream);
+            font-family: Georgia, "Times New Roman", serif;
+            background:
+                radial-gradient(circle at 20% 18%, rgba(217, 155, 67, 0.16), transparent 44%),
+                radial-gradient(circle at 82% 80%, rgba(124, 58, 23, 0.2), transparent 48%),
+                linear-gradient(155deg, #0d0a08 0%, var(--bg-walnut) 55%, #19130f 100%);
+        }
+        .card {
+            width: 100%;
+            max-width: 420px;
+            background: var(--bg-surface);
+            border: 1px solid var(--border-amber);
+            border-radius: 16px;
+            padding: 32px 28px;
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 240, 210, 0.08);
+        }
+        .badge {
+            display: inline-block;
+            font-family: system-ui, -apple-system, sans-serif;
+            font-size: 11px;
+            letter-spacing: 0.14em;
+            text-transform: uppercase;
+            color: var(--accent-amber-soft);
+            background: rgba(217, 155, 67, 0.12);
+            border: 1px solid rgba(217, 155, 67, 0.3);
+            border-radius: 999px;
+            padding: 4px 10px;
+            margin-bottom: 14px;
+        }
+        h1 {
+            margin: 0 0 8px;
+            font-size: 1.75rem;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+        }
+        p.subtitle {
+            margin: 0 0 24px;
+            font-family: system-ui, -apple-system, sans-serif;
+            font-size: 0.92rem;
+            line-height: 1.5;
+            color: var(--text-muted);
+        }
+        label {
+            display: block;
+            font-family: system-ui, -apple-system, sans-serif;
+            font-size: 0.82rem;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: var(--text-muted);
+            margin-bottom: 8px;
+        }
+        .input-row {
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+        input[type="password"],
+        input[type="text"] {
+            width: 100%;
+            padding: 13px 46px 13px 14px;
+            border-radius: 10px;
+            border: 1px solid rgba(217, 155, 67, 0.32);
+            background: rgba(12, 9, 7, 0.85);
+            color: var(--text-cream);
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 0.96rem;
+            outline: none;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        input:focus {
+            border-color: var(--accent-amber);
+            box-shadow: 0 0 0 3px rgba(217, 155, 67, 0.18);
+        }
+        .toggle-btn {
+            position: absolute;
+            right: 8px;
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            font-family: system-ui, -apple-system, sans-serif;
+            font-size: 0.78rem;
+            cursor: pointer;
+            padding: 6px 8px;
+            border-radius: 6px;
+        }
+        .toggle-btn:hover {
+            color: var(--text-cream);
+        }
+        .submit-btn {
+            margin-top: 18px;
+            width: 100%;
+            padding: 13px 16px;
+            border: none;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #d99b43, #b57724);
+            color: #16100a;
+            font-family: system-ui, -apple-system, sans-serif;
+            font-size: 0.96rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: transform 0.12s ease, opacity 0.2s ease;
+        }
+        .submit-btn:hover:not(:disabled) {
+            transform: translateY(-1px);
+        }
+        .submit-btn:disabled {
+            opacity: 0.65;
+            cursor: wait;
+        }
+        .error-box {
+            display: none;
+            margin-top: 14px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            font-family: system-ui, -apple-system, sans-serif;
+            font-size: 0.86rem;
+            line-height: 1.4;
+            color: #fecaca;
+            background: rgba(153, 27, 27, 0.28);
+            border: 1px solid rgba(248, 113, 113, 0.45);
+        }
+        .error-box.visible {
+            display: block;
+        }
+        .foot-note {
+            margin-top: 20px;
+            padding-top: 16px;
+            border-top: 1px solid rgba(217, 155, 67, 0.14);
+            font-family: system-ui, -apple-system, sans-serif;
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            line-height: 1.45;
+        }
+    </style>
+</head>
+<body>
+    <main class="card">
+        <span class="badge">ULTRON Private Cloud</span>
+        <h1>Unlock Your Study Room</h1>
+        <p class="subtitle">
+            Enter your private ULTRON passphrase to open your Companion Hub and Study Space session.
+        </p>
+
+        <form id="loginForm" autocomplete="on">
+            <label for="tokenInput">Access Passphrase</label>
+            <div class="input-row">
+                <input
+                    id="tokenInput"
+                    name="token"
+                    type="password"
+                    required
+                    autocomplete="current-password"
+                    placeholder="Enter ULTRON passphrase"
+                    autofocus
+                />
+                <button type="button" id="toggleSecretBtn" class="toggle-btn" aria-label="Show passphrase">Show</button>
+            </div>
+            <button type="submit" id="submitBtn" class="submit-btn">Enter Workspace</button>
+            <div id="loginError" class="error-box" role="alert"></div>
+        </form>
+
+        <p class="foot-note">
+            Protected single-user session with HttpOnly SameSite cookies over HTTPS.
+        </p>
+    </main>
+
+    <script>
+        (function () {
+            const form = document.getElementById("loginForm");
+            const input = document.getElementById("tokenInput");
+            const toggleBtn = document.getElementById("toggleSecretBtn");
+            const submitBtn = document.getElementById("submitBtn");
+            const errBox = document.getElementById("loginError");
+
+            function sanitizeNext(raw) {
+                if (!raw || typeof raw !== "string") return "/study";
+                const trimmed = raw.trim();
+                if (trimmed === "/") return "/";
+                if (trimmed === "/study" || trimmed.startsWith("/study?") || trimmed.startsWith("/study#")) {
+                    if (!trimmed.startsWith("//") && !trimmed.includes("\\") && !trimmed.includes("://")) {
+                        return trimmed;
+                    }
+                }
+                return "/study";
+            }
+
+            toggleBtn.addEventListener("click", () => {
+                const showing = input.type === "text";
+                input.type = showing ? "password" : "text";
+                toggleBtn.textContent = showing ? "Show" : "Hide";
+                toggleBtn.setAttribute("aria-label", showing ? "Show passphrase" : "Hide passphrase");
+            });
+
+            form.addEventListener("submit", async (e) => {
+                e.preventDefault();
+                errBox.classList.remove("visible");
+                errBox.textContent = "";
+
+                const token = input.value.trim();
+                if (!token) {
+                    errBox.textContent = "Please enter your access passphrase.";
+                    errBox.classList.add("visible");
+                    return;
+                }
+
+                submitBtn.disabled = true;
+                submitBtn.textContent = "Verifying...";
+                try {
+                    const resp = await fetch("/api/auth/login", {
+                        method: "POST",
+                        credentials: "same-origin",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ token }),
+                    });
+                    if (resp.ok) {
+                        const params = new URLSearchParams(window.location.search);
+                        const nextUrl = sanitizeNext(params.get("next"));
+                        window.location.replace(nextUrl);
+                        return;
+                    }
+                    let msg = "Authentication failed.";
+                    try {
+                        const data = await resp.json();
+                        if (data && data.detail) msg = String(data.detail);
+                    } catch (_) {}
+                    errBox.textContent = msg;
+                    errBox.classList.add("visible");
+                } catch (_) {
+                    errBox.textContent = "Network error while contacting ULTRON. Please retry.";
+                    errBox.classList.add("visible");
+                } finally {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = "Enter Workspace";
+                }
+            });
+        })();
+    </script>
+</body>
+</html>

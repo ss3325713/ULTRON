@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import posixpath
 import re
 import secrets
 import socket
@@ -28,14 +29,23 @@ from pydantic import BaseModel
 from typing import Dict, Any, List, Optional
 
 from config import (
+    ALLOWED_HOSTS,
     ALLOW_LAN_ACCESS,
+    ENABLE_DESKTOP_CONTROL,
+    ENABLE_OLLAMA,
     HOST,
+    IS_CLOUD_DEPLOYMENT,
     PORT,
+    PUBLIC_HOSTNAME,
+    RENDER_EXTERNAL_HOSTNAME,
     SSL_CA_CERT_PATH,
     STATIC_DIR,
+    TRUST_PROXY_HEADERS,
     ULTRON_API_TOKEN,
+    ULTRON_DEPLOYMENT_MODE,
     ULTRON_SESSION_SECRET,
     ULTRON_SESSION_TTL_SEC,
+    get_cloud_security_issues,
     get_local_hostnames,
     get_local_lan_ips,
 )
@@ -177,9 +187,13 @@ async def lifespan(app: FastAPI):
     global main_loop
     main_loop = asyncio.get_running_loop()
 
-    print("[ULTRON] Booting autonomous subsystems (Live Camera OFF by default)...")
+    print(f"[ULTRON] Booting subsystems (Mode: {ULTRON_DEPLOYMENT_MODE}, Desktop: {ENABLE_DESKTOP_CONTROL}, Ollama: {ENABLE_OLLAMA})...")
+    if IS_CLOUD_DEPLOYMENT:
+        for issue in get_cloud_security_issues():
+            print(f"[ULTRON CLOUD SECURITY WARNING] {issue}")
     # Do NOT start continuous webcam recording automatically; starts only on explicit Live Camera click.
-    activity.start()
+    if ENABLE_DESKTOP_CONTROL:
+        activity.start()
     brain.mode_manager.start()
     guardian.start()
     asyncio.create_task(state_broadcast_loop())
@@ -191,7 +205,13 @@ async def lifespan(app: FastAPI):
     activity.stop()
 
 
-app = FastAPI(title="ULTRON Companion Core", lifespan=lifespan)
+app = FastAPI(
+    title="ULTRON Companion Core",
+    lifespan=lifespan,
+    docs_url=None if IS_CLOUD_DEPLOYMENT else "/docs",
+    redoc_url=None if IS_CLOUD_DEPLOYMENT else "/redoc",
+    openapi_url=None if IS_CLOUD_DEPLOYMENT else "/openapi.json",
+)
 
 SESSION_COOKIE_NAME = "ultron_session"
 LOOPBACK_IPS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
@@ -208,7 +228,52 @@ def _get_allowed_hostnames() -> set:
             allowed.add(ip)
         for hn in get_local_hostnames():
             allowed.add(hn.lower())
+    if IS_CLOUD_DEPLOYMENT:
+        for hn in (PUBLIC_HOSTNAME, RENDER_EXTERNAL_HOSTNAME, *ALLOWED_HOSTS):
+            cleaned = (hn or "").strip().lower()
+            if cleaned:
+                allowed.add(cleaned)
     return allowed
+
+
+def _is_request_https(conn) -> bool:
+    """Checks direct TLS scheme or trusted reverse-proxy X-Forwarded-Proto header."""
+    scheme = getattr(conn.url, "scheme", "")
+    if scheme in ("https", "wss"):
+        return True
+    if TRUST_PROXY_HEADERS:
+        xfp = (conn.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        if xfp in ("https", "wss"):
+            return True
+    return False
+
+
+def _get_rate_limit_ip(request: Request) -> str:
+    if TRUST_PROXY_HEADERS:
+        xff_parts = [p.strip() for p in (request.headers.get("x-forwarded-for") or "").split(",") if p.strip()]
+        if xff_parts:
+            return xff_parts[-1]
+    return request.client.host if request.client else "unknown"
+
+
+def _extract_host_only(host_hdr: str) -> str:
+    cleaned = (host_hdr or "").strip().lower()
+    if not cleaned:
+        return ""
+    if cleaned.startswith("["):
+        return cleaned.split("]")[0] + "]" if "]" in cleaned else cleaned
+    return cleaned.split(":")[0]
+
+
+def _sanitize_next_path(raw: Optional[str], default: str = "/study") -> str:
+    if not raw or not isinstance(raw, str):
+        return default
+    cleaned = raw.strip()
+    if cleaned in ("/", "/study"):
+        return cleaned
+    if (cleaned.startswith("/study?") or cleaned.startswith("/study#")) and not cleaned.startswith("//") and "\\" not in cleaned and "://" not in cleaned:
+        return cleaned
+    return default
 
 
 def _is_loopback(client_ip: Optional[str]) -> bool:
@@ -224,7 +289,9 @@ def _is_loopback(client_ip: Optional[str]) -> bool:
 
 
 def _is_authorized_network_ip(client_ip: Optional[str]) -> bool:
-    """Allows loopback always, or RFC1918/private/link-local LAN IPs only when ALLOW_LAN_ACCESS=true."""
+    """Allows cloud reverse-proxy traffic in cloud mode; strictly loopback/private LAN in local mode."""
+    if IS_CLOUD_DEPLOYMENT:
+        return True
     if not client_ip:
         return False
     if _is_loopback(client_ip):
@@ -249,6 +316,8 @@ def _sign_session(ttl_sec: int = ULTRON_SESSION_TTL_SEC) -> str:
 
 
 def _verify_session(cookie_val: Optional[str]) -> bool:
+    if IS_CLOUD_DEPLOYMENT and get_cloud_security_issues():
+        return False
     if not cookie_val:
         return False
     parts = cookie_val.split(".")
@@ -286,6 +355,8 @@ def _clear_login_failures(client_ip: str) -> None:
 
 
 def _verify_bearer_or_header(headers) -> bool:
+    if IS_CLOUD_DEPLOYMENT and get_cloud_security_issues():
+        return False
     auth = headers.get("authorization", "")
     if auth.lower().startswith("bearer "):
         tok = auth[7:].strip()
@@ -299,11 +370,10 @@ def _verify_bearer_or_header(headers) -> bool:
 
 def _validate_host_and_origin(headers, allow_cross_origin_nav: bool = False) -> None:
     host_hdr = (headers.get("host") or "").strip().lower()
+    if not host_hdr and IS_CLOUD_DEPLOYMENT:
+        raise HTTPException(status_code=403, detail="Host header required.")
     if host_hdr:
-        if host_hdr.startswith("["):
-            host_only = host_hdr.split("]")[0] + "]"
-        else:
-            host_only = host_hdr.split(":")[0]
+        host_only = _extract_host_only(host_hdr)
         if host_only not in _get_allowed_hostnames():
             raise HTTPException(status_code=403, detail="Untrusted Host header.")
 
@@ -315,7 +385,7 @@ def _validate_host_and_origin(headers, allow_cross_origin_nav: bool = False) -> 
     if origin:
         parsed_origin = urllib.parse.urlparse(origin)
         origin_netloc = parsed_origin.netloc.lower()
-        if host_hdr and origin_netloc != host_hdr:
+        if not origin_netloc or (host_hdr and origin_netloc != host_hdr):
             raise HTTPException(status_code=403, detail="Cross-origin requests are blocked.")
 
 
@@ -323,9 +393,14 @@ async def require_auth(request: Request):
     client_ip = request.client.host if request.client else None
     if not _is_authorized_network_ip(client_ip):
         raise HTTPException(status_code=403, detail="Access restricted to local network.")
-    if not _is_loopback(client_ip) and request.url.scheme != "https":
-        raise HTTPException(status_code=403, detail="HTTPS required for LAN access.")
+    if not _is_loopback(client_ip) and not _is_request_https(request):
+        raise HTTPException(status_code=403, detail="HTTPS required.")
     _validate_host_and_origin(request.headers, allow_cross_origin_nav=False)
+    if IS_CLOUD_DEPLOYMENT and get_cloud_security_issues():
+        raise HTTPException(
+            status_code=503,
+            detail="Cloud authentication is misconfigured on server: strong ULTRON_API_TOKEN and ULTRON_SESSION_SECRET are required.",
+        )
     if _verify_bearer_or_header(request.headers):
         return True
     if _verify_session(request.cookies.get(SESSION_COOKIE_NAME)):
@@ -336,33 +411,41 @@ async def require_auth(request: Request):
 @app.middleware("http")
 async def security_headers_middleware(request: Request, call_next):
     path = request.url.path
+    norm_path = posixpath.normpath(path)
+    raw_path_bytes = (request.scope.get("raw_path") or b"").decode("latin-1").lower()
     client_ip = request.client.host if request.client else None
+    is_healthz = (norm_path == "/healthz" and request.method in ("GET", "HEAD"))
 
-    # Enforce private/local network boundary & HTTPS-only on remote clients
-    if not _is_authorized_network_ip(client_ip):
-        return JSONResponse({"detail": "Access restricted to local network."}, status_code=403)
-    if not _is_loopback(client_ip) and request.url.scheme != "https":
-        return JSONResponse({"detail": "HTTPS required for LAN access."}, status_code=403)
+    if not is_healthz:
+        # Enforce private/local network boundary in local mode & HTTPS-only on non-loopback clients
+        if not _is_authorized_network_ip(client_ip):
+            return JSONResponse({"detail": "Access restricted to local network."}, status_code=403)
+        if not _is_loopback(client_ip) and not _is_request_https(request):
+            return JSONResponse({"detail": "HTTPS required."}, status_code=403)
 
-    # Protect /static/* cleanly against untrusted hosts and unauthorized LAN clients
-    if path.startswith("/static"):
-        try:
-            _validate_host_and_origin(request.headers, allow_cross_origin_nav=False)
-        except HTTPException as exc:
-            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
-        # Allow /static/vendor/* on valid LAN/host so login.html renders offline without leaks
-        if not path.startswith("/static/vendor/") and ALLOW_LAN_ACCESS and not _is_loopback(client_ip):
-            if not (_verify_bearer_or_header(request.headers) or _verify_session(request.cookies.get(SESSION_COOKIE_NAME))):
-                return JSONResponse({"detail": "Authentication required."}, status_code=401)
+        # Protect /static/* cleanly against dot-segment traversal, untrusted hosts, and unauth remote/cloud clients
+        if norm_path.startswith("/static") or path.lower().startswith("/static"):
+            try:
+                _validate_host_and_origin(request.headers, allow_cross_origin_nav=False)
+            except HTTPException as exc:
+                return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+            if ".." in path.split("/") or "\\" in path or "%2e" in raw_path_bytes or "%5c" in raw_path_bytes:
+                return JSONResponse({"detail": "Invalid static asset path."}, status_code=400)
+            # Allow /static/vendor/* and /static/login.html so the sign-in screen renders offline/cloud without leaks
+            is_public_asset = norm_path.startswith("/static/vendor/") or norm_path == "/static/login.html"
+            needs_static_auth = IS_CLOUD_DEPLOYMENT or (ALLOW_LAN_ACCESS and not _is_loopback(client_ip))
+            if not is_public_asset and needs_static_auth:
+                if not (_verify_bearer_or_header(request.headers) or _verify_session(request.cookies.get(SESSION_COOKIE_NAME))):
+                    return JSONResponse({"detail": "Authentication required."}, status_code=401)
 
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "same-origin"
-    host_only = (request.headers.get("host") or "").split(":")[0].lower()
-    if request.url.scheme == "https" and host_only not in ("localhost", "127.0.0.1", "::1", "[::1]"):
+    host_only = _extract_host_only(request.headers.get("host") or "")
+    if _is_request_https(request) and host_only not in ("localhost", "127.0.0.1", "::1", "[::1]"):
         response.headers["Strict-Transport-Security"] = "max-age=86400"
-    if path.startswith("/api/") or path == "/video_feed":
+    if norm_path.startswith("/api/") or norm_path in ("/video_feed", "/login") or (IS_CLOUD_DEPLOYMENT and norm_path in ("/", "/study")):
         response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -388,27 +471,67 @@ class AuthLoginRequest(BaseModel):
     token: str = ""
 
 
+@app.get("/healthz")
+async def healthz_endpoint():
+    """Lightweight unauthenticated platform health check returning no secrets or user data."""
+    return {
+        "status": "ok",
+        "mode": ULTRON_DEPLOYMENT_MODE,
+        "cloud_configured": (not IS_CLOUD_DEPLOYMENT) or (len(get_cloud_security_issues()) == 0),
+    }
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def get_login_page(request: Request):
+    """Serves the private single-user passphrase sign-in page."""
+    _validate_host_and_origin(request.headers, allow_cross_origin_nav=True)
+    client_ip = request.client.host if request.client else None
+    if not _is_authorized_network_ip(client_ip):
+        return JSONResponse({"detail": "Access restricted to local network."}, status_code=403)
+    if not _is_loopback(client_ip) and not _is_request_https(request):
+        return JSONResponse({"detail": "HTTPS required."}, status_code=403)
+
+    next_path = _sanitize_next_path(request.query_params.get("next"), default="/study")
+    has_valid_auth = (
+        _verify_session(request.cookies.get(SESSION_COOKIE_NAME))
+        or _verify_bearer_or_header(request.headers)
+    )
+    if has_valid_auth:
+        return RedirectResponse(url=next_path, status_code=307)
+
+    with open(STATIC_DIR / "login.html", "r", encoding="utf-8") as f:
+        return HTMLResponse(content=f.read())
+
+
 @app.post("/api/auth/login")
 async def auth_login_endpoint(request: Request, req: Optional[AuthLoginRequest] = None):
     """Exchanges an API token for an HttpOnly SameSite=Strict session cookie."""
     client_ip = request.client.host if request.client else "unknown"
     if not _is_authorized_network_ip(client_ip):
         raise HTTPException(status_code=403, detail="Access restricted to local network.")
-    if not _is_loopback(client_ip) and request.url.scheme != "https":
-        raise HTTPException(status_code=403, detail="HTTPS required for LAN authentication.")
+    is_https = _is_request_https(request)
+    if not _is_loopback(client_ip) and not is_https:
+        raise HTTPException(status_code=403, detail="HTTPS required.")
     _validate_host_and_origin(request.headers, allow_cross_origin_nav=False)
-    _check_rate_limit(client_ip)
 
-    is_https = request.url.scheme == "https"
+    if IS_CLOUD_DEPLOYMENT and get_cloud_security_issues():
+        raise HTTPException(
+            status_code=503,
+            detail="Cloud authentication is misconfigured on server: strong ULTRON_API_TOKEN and ULTRON_SESSION_SECRET are required.",
+        )
+
+    rate_ip = _get_rate_limit_ip(request)
+    _check_rate_limit(rate_ip)
+
     candidate = (req.token.strip() if req and req.token else "")
     header_ok = _verify_bearer_or_header(request.headers)
     token_ok = bool(candidate and hmac.compare_digest(candidate, ULTRON_API_TOKEN))
 
     if not (header_ok or token_ok):
-        _record_login_failure(client_ip)
+        _record_login_failure(rate_ip)
         raise HTTPException(status_code=401, detail="Invalid API token.")
 
-    _clear_login_failures(client_ip)
+    _clear_login_failures(rate_ip)
     resp = JSONResponse({"status": "authenticated"})
     resp.set_cookie(
         key=SESSION_COOKIE_NAME,
@@ -434,28 +557,29 @@ async def revoke_sessions_endpoint(request: Request):
     """Invalidates all active session cookies AND terminates active remote WebSockets."""
     global _SESSION_EPOCH
     client_ip = request.client.host if request.client else None
-    if not _is_loopback(client_ip):
+    if not IS_CLOUD_DEPLOYMENT and not _is_loopback(client_ip):
         raise HTTPException(status_code=403, detail="Only host machine can revoke all sessions.")
     with _auth_lock:
         _SESSION_EPOCH += 1
-    # Actively close connected remote WebSockets so revocation takes effect immediately
+    # Actively close connected WebSockets so revocation takes effect immediately
     for ws in list(active_websockets):
         try:
             ws_ip = ws.client.host if ws.client else None
-            if not _is_loopback(ws_ip):
+            if IS_CLOUD_DEPLOYMENT or not _is_loopback(ws_ip):
                 await ws.close(code=1008)
                 if ws in active_websockets:
                     active_websockets.remove(ws)
         except Exception:
             pass
-    # Re-issue a fresh session cookie for the local host caller
+    # Re-issue a fresh session cookie for the caller
+    is_https = _is_request_https(request)
     resp = JSONResponse({"status": "revoked", "session_epoch": _SESSION_EPOCH})
     resp.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=_sign_session(),
         httponly=True,
         samesite="strict",
-        secure=(request.url.scheme == "https"),
+        secure=is_https,
         path="/",
     )
     return resp
@@ -463,7 +587,9 @@ async def revoke_sessions_endpoint(request: Request):
 
 @app.get("/api/auth/ca-cert")
 async def download_ca_cert_endpoint(request: Request):
-    """Serves ONLY the public Root CA certificate so authorized devices can establish HTTPS trust."""
+    """Serves ONLY the public Root CA certificate so authorized local devices can establish LAN HTTPS trust."""
+    if IS_CLOUD_DEPLOYMENT:
+        raise HTTPException(status_code=404, detail="Local Root CA certificate is disabled in cloud mode.")
     client_ip = request.client.host if request.client else None
     if not _is_authorized_network_ip(client_ip):
         raise HTTPException(status_code=403, detail="Access restricted to local network.")
@@ -478,7 +604,7 @@ async def download_ca_cert_endpoint(request: Request):
 
 
 def _serve_protected_html(request: Request, html_path):
-    """Serves an HTML workspace page with strict Host/Origin, LAN HTTPS & session cookie guards."""
+    """Serves an HTML workspace page with strict Host/Origin, TLS, and cloud login or local session guards."""
     _validate_host_and_origin(request.headers, allow_cross_origin_nav=True)
     if "token" in request.query_params:
         return JSONResponse(
@@ -489,10 +615,10 @@ def _serve_protected_html(request: Request, html_path):
     client_ip = request.client.host if request.client else None
     if not _is_authorized_network_ip(client_ip):
         return JSONResponse({"detail": "Access restricted to local network."}, status_code=403)
-    if not _is_loopback(client_ip) and request.url.scheme != "https":
-        return JSONResponse({"detail": "HTTPS required for LAN access."}, status_code=403)
+    is_https = _is_request_https(request)
+    if not _is_loopback(client_ip) and not is_https:
+        return JSONResponse({"detail": "HTTPS required."}, status_code=403)
 
-    is_https = request.url.scheme == "https"
     has_valid_auth = (
         _verify_session(request.cookies.get(SESSION_COOKIE_NAME))
         or _verify_bearer_or_header(request.headers)
@@ -501,11 +627,16 @@ def _serve_protected_html(request: Request, html_path):
     if sec_fetch == "cross-site":
         return JSONResponse({"detail": "Cross-site requests are blocked."}, status_code=403)
 
+    # Cloud deployments NEVER auto-issue cookies; require explicit passphrase authentication via /login
+    if IS_CLOUD_DEPLOYMENT and not has_valid_auth:
+        next_target = _sanitize_next_path(request.url.path, default="/study")
+        return RedirectResponse(url=f"/login?next={urllib.parse.quote(next_target, safe='/')}", status_code=307)
+
     with open(html_path, "r", encoding="utf-8") as f:
         html_resp = HTMLResponse(content=f.read())
 
-    # Auto-issue strict SameSite=Strict HttpOnly cookie on direct verified local/private-LAN HTTPS entry
-    if not has_valid_auth and (_is_loopback(client_ip) or (ALLOW_LAN_ACCESS and is_https)):
+    # Local mode preserves seamless zero-PIN auto-session on loopback & private-LAN HTTPS
+    if not IS_CLOUD_DEPLOYMENT and not has_valid_auth and (_is_loopback(client_ip) or (ALLOW_LAN_ACCESS and is_https)):
         html_resp.set_cookie(
             key=SESSION_COOKIE_NAME,
             value=_sign_session(),
@@ -530,6 +661,8 @@ async def get_study_space(request: Request):
 @app.get("/video_feed", dependencies=[Depends(require_auth)])
 async def video_feed():
     """On-demand MJPEG streaming route. Never silently starts the camera."""
+    if not ENABLE_DESKTOP_CONTROL:
+        return JSONResponse({"error": "Server hardware webcam is disabled in cloud mode."}, status_code=503)
     if not vision.running:
         return JSONResponse({"error": "Live camera is off. Turn on Live Camera first."}, status_code=409)
 
@@ -561,6 +694,8 @@ class CameraToggleRequest(BaseModel):
 
 @app.post("/api/camera/toggle", dependencies=[Depends(require_auth)])
 async def camera_toggle_endpoint(req: CameraToggleRequest):
+    if not ENABLE_DESKTOP_CONTROL:
+        return JSONResponse({"error": "Server hardware webcam is disabled in cloud mode. Upload images instead."}, status_code=503)
     if req.active:
         vision.start()
     else:
@@ -611,6 +746,8 @@ class CameraSnapshotRequest(BaseModel):
 
 @app.post("/api/camera/analyze_snapshot", dependencies=[Depends(require_auth)])
 async def analyze_camera_snapshot_endpoint(req: CameraSnapshotRequest):
+    if not ENABLE_DESKTOP_CONTROL:
+        return JSONResponse({"error": "Server hardware webcam is disabled in cloud mode. Upload images instead."}, status_code=503)
     if not vision.running:
         return JSONResponse({"error": "Live camera is off. Turn on Live Camera first."}, status_code=400)
 
@@ -848,14 +985,15 @@ class AudioTargetRequest(BaseModel):
 @app.post("/api/settings/audio_target", dependencies=[Depends(require_auth)])
 async def audio_target_endpoint(req: AudioTargetRequest):
     speaker.set_output_target(req.target)
-    return {"status": "ok", "audio_target": req.target}
+    return {"status": "ok", "audio_target": speaker.output_target}
 
 
 @app.get("/api/status", dependencies=[Depends(require_auth)])
 async def status_endpoint(request: Request):
     client_ip = request.client.host if request.client else None
-    lan_ips = get_local_lan_ips() if ALLOW_LAN_ACCESS else []
-    hostnames = get_local_hostnames() if ALLOW_LAN_ACCESS else []
+    expose_lan = (not IS_CLOUD_DEPLOYMENT) and ALLOW_LAN_ACCESS
+    lan_ips = get_local_lan_ips() if expose_lan else []
+    hostnames = get_local_hostnames() if expose_lan else []
     mdns_host = next((h for h in hostnames if h.endswith(".local")), "")
     return {
         "vision": vision.get_state(),
@@ -867,13 +1005,19 @@ async def status_endpoint(request: Request):
         "voice_alerts_enabled": guardian.voice_alerts_enabled,
         "current_voice": speaker.voice,
         "audio_target": speaker.output_target,
+        "deployment": {
+            "mode": ULTRON_DEPLOYMENT_MODE,
+            "cloud": IS_CLOUD_DEPLOYMENT,
+            "ollama_enabled": ENABLE_OLLAMA,
+            "desktop_control_enabled": ENABLE_DESKTOP_CONTROL,
+        },
         "network": {
-            "lan_access_enabled": ALLOW_LAN_ACCESS,
+            "lan_access_enabled": expose_lan,
             "is_loopback_client": _is_loopback(client_ip),
             "lan_urls": [f"https://{ip}:8443" for ip in lan_ips],
             "hostname_url": f"https://{mdns_host}:8443" if mdns_host else "",
-            "localhost_url": "https://localhost:8443",
-            "ca_cert_available": SSL_CA_CERT_PATH.exists(),
+            "localhost_url": "https://localhost:8443" if not IS_CLOUD_DEPLOYMENT else "",
+            "ca_cert_available": (not IS_CLOUD_DEPLOYMENT) and SSL_CA_CERT_PATH.exists(),
         },
     }
 
@@ -902,7 +1046,7 @@ async def websocket_endpoint(ws: WebSocket):
     if not _is_authorized_network_ip(client_ip):
         await ws.close(code=1008)
         return
-    if not _is_loopback(client_ip) and ws.url.scheme not in ("wss", "https"):
+    if not _is_loopback(client_ip) and not _is_request_https(ws):
         await ws.close(code=1008)
         return
     try:

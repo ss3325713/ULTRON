@@ -10,7 +10,7 @@ import re
 import sqlite3
 from typing import Any, Dict, List, Optional
 
-from config import OLLAMA_MODEL
+from config import ENABLE_OLLAMA, OLLAMA_MODEL, ULTRON_DEPLOYMENT_MODE
 from study.repository import local_day_key
 
 VALID_MENTOR_MODES = ("explain", "doubt", "revision", "quiz")
@@ -23,8 +23,15 @@ _PRIORITY_LABELS = {
 }
 
 _OFFLINE_NOTICE = (
-    "Cloud Gemini & local Ollama are currently offline, so I prepared this local "
-    "Study Space brief from your saved notes, cards, and revision queue."
+    (
+        "Cloud Gemini & local Ollama are currently offline, so I prepared this local "
+        "Study Space brief from your saved notes, cards, and revision queue."
+    )
+    if ENABLE_OLLAMA
+    else (
+        "Cloud Gemini is currently offline (and local Ollama fallback is disabled in cloud mode), "
+        "so I prepared this Study Space brief from your saved notes, cards, and revision queue."
+    )
 )
 
 # Reject question/explanatory phrasing before matching imperative timer commands
@@ -332,7 +339,9 @@ class StudyMentorService:
             "recommendations": recommendations,
             "engine_status": {
                 "gemini_configured": bool(getattr(self.brain, "client", None)),
-                "ollama_model": OLLAMA_MODEL,
+                "ollama_available": bool(ENABLE_OLLAMA),
+                "ollama_model": OLLAMA_MODEL if ENABLE_OLLAMA else "",
+                "deployment_mode": ULTRON_DEPLOYMENT_MODE,
             },
         }
 

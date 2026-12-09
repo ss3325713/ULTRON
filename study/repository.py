@@ -18,8 +18,9 @@ import re
 import sqlite3
 import time
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
-from config import DATA_DIR
+from config import APP_TIMEZONE, DATA_DIR
 from memory.db import MemoryDB
 
 STUDY_SCHEMA_VERSION = 1
@@ -150,10 +151,25 @@ def compute_merged_interval_minutes(intervals: List[Tuple[float, float]]) -> flo
     return round(merged_sec / 60.0, 2)
 
 
+_APP_TZ_CACHE: Dict[str, Optional[ZoneInfo]] = {"tz": None, "name": ""}
+
+
+def _get_app_timezone() -> Optional[ZoneInfo]:
+    if _APP_TZ_CACHE["name"] != APP_TIMEZONE:
+        _APP_TZ_CACHE["name"] = APP_TIMEZONE
+        try:
+            _APP_TZ_CACHE["tz"] = ZoneInfo(APP_TIMEZONE) if APP_TIMEZONE else None
+        except Exception:
+            _APP_TZ_CACHE["tz"] = None
+    return _APP_TZ_CACHE["tz"]
+
+
 def local_day_key(ts: Optional[float] = None) -> str:
-    """Formats a timestamp into local YYYY-MM-DD day key cleanly."""
+    """Formats a timestamp into configured application timezone YYYY-MM-DD day key cleanly."""
     val = time.time() if ts is None else float(ts)
-    return datetime.fromtimestamp(val).strftime("%Y-%m-%d")
+    tz = _get_app_timezone()
+    dt = datetime.fromtimestamp(val, tz=tz) if tz else datetime.fromtimestamp(val)
+    return dt.strftime("%Y-%m-%d")
 
 
 class StudyRepository:
@@ -1027,7 +1043,9 @@ class StudyRepository:
     # STREAKS, ROLLUPS & ACHIEVEMENTS
     # ==========================================================
     def get_daily_rollups(self, days: int = 30) -> List[Dict[str, Any]]:
-        cutoff_day = (datetime.now().date() - timedelta(days=max(0, int(days) - 1))).isoformat()
+        tz = _get_app_timezone()
+        today = datetime.now(tz=tz).date() if tz else datetime.now().date()
+        cutoff_day = (today - timedelta(days=max(0, int(days) - 1))).isoformat()
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM daily_study_rollups WHERE day_key >= ? ORDER BY day_key ASC",
