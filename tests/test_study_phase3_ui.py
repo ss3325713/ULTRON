@@ -322,10 +322,13 @@ async def run_phase3_e2e(screenshots_dir: str):
         assert await cdp.eval("document.querySelectorAll('#stopwatch-laps-list .lap-row').length >= 1"), "Lap row did not appear"
 
         # Full page reload -> BOTH timers + Lap + active tab MUST persist seamlessly!
+        await cdp.eval("window.__beforeReload = true")
         await cdp.call("Page.reload")
-        for _ in range(40):
+        for _ in range(50):
             ok = await cdp.eval(
-                "document.getElementById('study-ws-label')?.textContent === 'Online' && document.querySelectorAll('#stopwatch-laps-list .lap-row').length >= 1"
+                "!window.__beforeReload && Boolean(window.__ultronStudy) "
+                "&& document.getElementById('study-ws-label')?.textContent === 'Online' "
+                "&& document.querySelectorAll('#stopwatch-laps-list .lap-row').length >= 1"
             )
             if ok:
                 break
@@ -434,10 +437,12 @@ async def run_phase3_e2e(screenshots_dir: str):
         assert await cdp.eval("document.querySelectorAll('.bg-delete-btn').length === 1"), "Uploaded background thumbnail card not rendered"
 
         # Reload and assert uploaded background + sliders persist
+        await cdp.eval("window.__beforeReload = true")
         await cdp.call("Page.reload")
-        for _ in range(40):
+        for _ in range(50):
             if await cdp.eval(
-                "document.getElementById('study-ws-label')?.textContent === 'Online' "
+                "!window.__beforeReload && Boolean(window.__ultronStudy) "
+                "&& document.getElementById('study-ws-label')?.textContent === 'Online' "
                 "&& document.querySelectorAll('.bg-delete-btn').length === 1 "
                 "&& document.querySelector('.bg-thumb-img')?.complete "
                 "&& document.querySelector('.bg-thumb-img')?.naturalWidth > 0 "

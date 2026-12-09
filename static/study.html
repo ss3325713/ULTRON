@@ -162,6 +162,7 @@
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="notes">Cornell Notes</button>
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="flashcards">Flashcards <span id="fc-due-badge" class="badge-soft" style="margin-left:0.25rem;">0 due</span></button>
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="analytics">Analytics &amp; Goals</button>
+                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="mentor">AI Mentor</button>
                 </div>
             </div>
 
@@ -450,6 +451,75 @@
                             <span id="analytics-achievements-badge" class="badge-soft badge-amber">0 / 6 Unlocked</span>
                         </div>
                         <div id="analytics-achievements-list" class="mgmt-list"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 6: AI Study Mentor -->
+            <div id="desk-pane-mentor" class="desk-pane hidden" role="tabpanel" aria-label="AI Study Mentor">
+                <div class="mentor-topbar">
+                    <div id="mentor-context-banner" class="mentor-context-banner">
+                        <i class="fa-solid fa-bookmark" style="color:var(--amber);" aria-hidden="true"></i>
+                        <span>Active Focus: <strong>Core Learning</strong></span>
+                    </div>
+                    <div class="mentor-topbar-actions">
+                        <span id="mentor-engine-badge" class="badge-soft badge-amber">Offline Ready</span>
+                        <button id="mentor-refresh-btn" type="button" class="pill-btn btn-mini" title="Refresh mentor context and revision priorities">
+                            <i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i>
+                            <span>Refresh</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="mentor-layout">
+                    <div class="desk-subcard mentor-recs-card">
+                        <div class="card-header">
+                            <div class="desk-subcard-title">
+                                <i class="fa-solid fa-compass" style="color:var(--amber); margin-right:0.35rem;" aria-hidden="true"></i>Priority Revision Recommendations
+                            </div>
+                        </div>
+                        <div id="mentor-recommendations-list" class="mgmt-list mentor-rec-list"></div>
+                    </div>
+
+                    <div class="desk-subcard mentor-chat-card">
+                        <div class="mentor-controls-strip">
+                            <div class="preset-row mentor-mode-row" role="group" aria-label="Mentor workflow mode">
+                                <button type="button" class="preset-chip active" data-mentor-mode="explain" aria-pressed="true">Explain</button>
+                                <button type="button" class="preset-chip" data-mentor-mode="doubt" aria-pressed="false">Solve Doubt</button>
+                                <button type="button" class="preset-chip" data-mentor-mode="revision" aria-pressed="false">Revision Plan</button>
+                                <button type="button" class="preset-chip" data-mentor-mode="quiz" aria-pressed="false">Active Quiz</button>
+                            </div>
+                            <div class="mentor-prompts-row" role="group" aria-label="Quick mentor prompts">
+                                <button type="button" class="mentor-prompt-chip" data-mentor-prompt="Explain this concept simply">Explain this concept simply</button>
+                                <button type="button" class="mentor-prompt-chip" data-mentor-prompt="What should I revise next?">What should I revise next?</button>
+                                <button type="button" class="mentor-prompt-chip" data-mentor-prompt="Quiz me on weak topics">Quiz me on weak topics</button>
+                                <button type="button" class="mentor-prompt-chip" data-mentor-prompt="Start Pomodoro">Start Pomodoro</button>
+                                <button type="button" class="mentor-prompt-chip" data-mentor-prompt="Pause timer">Pause timer</button>
+                            </div>
+                        </div>
+
+                        <div id="mentor-chat-thread" class="mentor-chat-thread" role="log" aria-live="polite" aria-label="AI Study Mentor conversation"></div>
+
+                        <form id="mentor-form" class="mentor-input-form">
+                            <div class="mentor-input-row">
+                                <input id="mentor-input" type="text" class="academia-field mentor-input-field" maxlength="1000" autocomplete="off" placeholder="Ask a concept, solve a doubt, or command timer (e.g. Start Pomodoro)..." aria-label="Ask AI Study Mentor">
+                                <button id="mentor-mic-btn" type="button" class="pill-btn mentor-mic-btn" aria-pressed="false" aria-label="Voice input" title="Speak your question or timer command">
+                                    <i class="fa-solid fa-microphone" aria-hidden="true"></i>
+                                    <span>Voice</span>
+                                </button>
+                                <button id="mentor-send-btn" type="submit" class="btn-primary-amber btn-mini-primary">
+                                    <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
+                                    <span>Ask</span>
+                                </button>
+                            </div>
+                            <div class="mentor-form-footer">
+                                <label class="mentor-speak-label" for="mentor-speak-toggle">
+                                    <input id="mentor-speak-toggle" type="checkbox">
+                                    <span>Speak Answer</span>
+                                </label>
+                                <div id="mentor-voice-status" class="mentor-voice-status" role="status" aria-live="polite"></div>
+                            </div>
+                        </form>
                     </div>
                 </div>
             </div>

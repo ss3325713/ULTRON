@@ -789,13 +789,18 @@ async def run_phase5_browser_e2e(screenshots_dir: str):
         assert not desktop_overflow, "Desktop 1280x900 horizontal overflow detected!"
 
         # Reload via Page.reload and verify goal persistence
+        await cdp.eval("window.__beforeReload = true")
         await cdp.call("Page.reload", {"ignoreCache": True})
-        for _ in range(40):
-            if await cdp.eval(
-                "document.getElementById('study-ws-label')?.textContent === 'Online' "
-                "&& document.getElementById('today-goal-text')?.textContent === '45'"
-            ):
-                break
+        for _ in range(50):
+            try:
+                if await cdp.eval(
+                    "!window.__beforeReload && Boolean(window.__ultronStudy) "
+                    "&& document.getElementById('study-ws-label')?.textContent === 'Online' "
+                    "&& document.getElementById('today-goal-text')?.textContent === '45'"
+                ):
+                    break
+            except RuntimeError:
+                pass
             await asyncio.sleep(0.15)
         reload_check = await cdp.eval("""(() => ({
             goalText: document.getElementById('today-goal-text').textContent,
@@ -808,13 +813,18 @@ async def run_phase5_browser_e2e(screenshots_dir: str):
 
         # 4. Mobile 390x844 check with 7 Days active + screenshot
         await cdp.call("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True})
+        await cdp.eval("window.__beforeReload = true")
         await cdp.call("Page.reload", {"ignoreCache": True})
-        for _ in range(40):
-            if await cdp.eval(
-                "document.getElementById('study-ws-label')?.textContent === 'Online' "
-                "&& document.getElementById('today-goal-text')?.textContent === '45'"
-            ):
-                break
+        for _ in range(50):
+            try:
+                if await cdp.eval(
+                    "!window.__beforeReload && Boolean(window.__ultronStudy) "
+                    "&& document.getElementById('study-ws-label')?.textContent === 'Online' "
+                    "&& document.getElementById('today-goal-text')?.textContent === '45'"
+                ):
+                    break
+            except RuntimeError:
+                pass
             await asyncio.sleep(0.15)
         await cdp.eval("window.__ultronStudy.switchDeskTab('analytics')")
         await cdp.eval("document.querySelector('[data-analytics-days=\"7\"]').click()")

@@ -5,6 +5,7 @@ Bearer/X-Ultron-Token header, Host/Origin CSRF checks, LAN IP & HTTPS enforcemen
 Notice: Gemini/Ollama availability is strictly decoupled from deterministic timers & CRUD.
 """
 
+import asyncio
 import base64
 import json
 import sqlite3
@@ -28,6 +29,7 @@ from study.models import (
     GoalUpdateRequest,
     JournalCreateRequest,
     JournalUpdateRequest,
+    MentorAskRequest,
     PlanBlockCreateRequest,
     PlanBlockUpdateRequest,
     SessionManualCreateRequest,
@@ -55,6 +57,7 @@ def create_study_router(
     repo: StudyRepository,
     bg_manager: BackgroundManager,
     gamification: GamificationService,
+    mentor: Optional[Any] = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/study", tags=["study_space"], dependencies=[Depends(require_auth_dep)])
 
@@ -638,5 +641,43 @@ def create_study_router(
     @router.get("/achievements")
     async def get_achievements():
         return {"achievements": repo.evaluate_achievements()}
+
+    # ==========================================================
+    # AI STUDY MENTOR & REVISION PRIORITIZATION (PHASE 6)
+    # ==========================================================
+    def _require_mentor():
+        if mentor is None:
+            raise HTTPException(status_code=503, detail="Study Mentor service is not initialized.")
+        return mentor
+
+    @router.get("/mentor/context")
+    async def get_mentor_context(
+        subject: Optional[str] = Query(default=None, max_length=80),
+        subject_id: Optional[int] = Query(default=None),
+        topic: Optional[str] = Query(default=None, max_length=120),
+    ):
+        svc = _require_mentor()
+        return svc.build_context_snapshot(subject=subject, subject_id=subject_id, topic=topic)
+
+    @router.get("/mentor/recommendations")
+    async def get_mentor_recommendations():
+        svc = _require_mentor()
+        return {"recommendations": svc.get_recommendations()}
+
+    @router.post("/mentor/ask")
+    async def ask_mentor(req: MentorAskRequest):
+        svc = _require_mentor()
+        try:
+            return await asyncio.to_thread(
+                svc.ask,
+                message=req.message,
+                mode=req.mode,
+                subject=req.subject,
+                subject_id=req.subject_id,
+                topic=req.topic,
+                speak=req.speak,
+            )
+        except (ValueError, sqlite3.IntegrityError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     return router

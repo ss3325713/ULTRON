@@ -211,3 +211,13 @@ class SessionManualCreateRequest(BaseModel):
 
 class GoalUpdateRequest(BaseModel):
     daily_target_minutes: int = Field(ge=10, le=720)
+
+
+class MentorAskRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    mode: str = "explain"
+    subject: Optional[str] = Field(default=None, max_length=80)
+    subject_id: Optional[int] = None
+    topic: Optional[str] = Field(default=None, max_length=120)
+    speak: bool = False
+

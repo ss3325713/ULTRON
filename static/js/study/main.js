@@ -10,6 +10,7 @@ import { initTasksPlannerController } from './tasks_planner.js';
 import { initJournalNotesController } from './journal_notes.js';
 import { initFlashcardsController } from './flashcards.js';
 import { initAnalyticsController } from './analytics.js';
+import { initMentorController } from './mentor.js';
 
 const DESK_TAB_KEY = 'ultron_study_desk_tab';
 
@@ -48,9 +49,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     const bgCtrl = initBackgroundController();
     const ambientCtrl = initAmbientController();
     const deskTabBtns = Array.from(document.querySelectorAll('[data-desk-tab]'));
-    const deskPaneNames = ['subjects', 'tasks', 'planner', 'journal', 'notes', 'flashcards', 'analytics'];
+    const deskPaneNames = ['subjects', 'tasks', 'planner', 'journal', 'notes', 'flashcards', 'analytics', 'mentor'];
     let activeDeskTab = localStorage.getItem(DESK_TAB_KEY) || 'subjects';
     if (!deskPaneNames.includes(activeDeskTab)) activeDeskTab = 'subjects';
+
+    let subjectsCtrl = null;
+    let tasksPlannerCtrl = null;
+    let journalNotesCtrl = null;
+    let flashcardsCtrl = null;
+    let analyticsCtrl = null;
+    let mentorCtrl = null;
 
     function switchDeskTab(name) {
         if (!deskPaneNames.includes(name)) return;
@@ -65,15 +73,12 @@ document.addEventListener('DOMContentLoaded', async () => {
             const pane = document.getElementById(`desk-pane-${p}`);
             if (pane) pane.classList.toggle('hidden', p !== activeDeskTab);
         });
+        if (activeDeskTab === 'mentor' && mentorCtrl) {
+            mentorCtrl.syncContextBanner();
+        }
     }
     deskTabBtns.forEach((btn) => btn.addEventListener('click', () => switchDeskTab(btn.dataset.deskTab)));
     switchDeskTab(activeDeskTab);
-
-    let subjectsCtrl = null;
-    let tasksPlannerCtrl = null;
-    let journalNotesCtrl = null;
-    let flashcardsCtrl = null;
-    let analyticsCtrl = null;
 
     const timerCtrl = initTimersController({
         onSessionCommitted: () => refreshDashboard(),
@@ -81,6 +86,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const handleFocusSelect = (ctx) => {
         timerCtrl.setTimerContext(ctx);
+        if (mentorCtrl) mentorCtrl.syncContextBanner();
         const stage = document.getElementById('focus-room-stage');
         if (stage) stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
@@ -110,6 +116,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         onGoalUpdated: (ov) => updateOverviewHUD(ov),
         getSubjects: () => (subjectsCtrl ? subjectsCtrl.getSubjects() : []),
     });
+    mentorCtrl = initMentorController({
+        getTimerContext: () => timerCtrl.getTimerContext(),
+        applyTimers: (t) => timerCtrl.applyServerTimers(t),
+        onFocusSelect: handleFocusSelect,
+        onNavigateTab: switchDeskTab,
+    });
 
     async function refreshDashboard() {
         try {
@@ -132,6 +144,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 await flashcardsCtrl.refreshFlashcards();
             }
             if (analyticsCtrl) await analyticsCtrl.applyOverview(dash.overview, { preserveRange: true });
+            if (mentorCtrl) mentorCtrl.refreshContext().catch(() => {});
         } catch (err) {
             const cached = loadCachedDashboard();
             if (cached) {
@@ -142,6 +155,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 if (tasksPlannerCtrl) tasksPlannerCtrl.loadData(cached.tasks, cached.planner_today);
                 if (analyticsCtrl && cached.overview) analyticsCtrl.applyOverview(cached.overview);
             }
+            if (mentorCtrl) mentorCtrl.refreshContext().catch(() => {});
         }
     }
 
@@ -219,7 +233,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.addEventListener('offline', () => setSocketStatus('offline'));
 
     // Expose safe read-only debug hooks for automated E2E inspection without globals clutter
-    window.__ultronStudy = { fullscreenCtrl, timerCtrl, bgCtrl, analyticsCtrl, switchDeskTab };
+    window.__ultronStudy = { fullscreenCtrl, timerCtrl, bgCtrl, analyticsCtrl, mentorCtrl, switchDeskTab };
 
     await refreshDashboard();
     connectWebSocket();

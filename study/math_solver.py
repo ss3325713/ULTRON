@@ -46,6 +46,51 @@ class SymPyMathSolver:
         self.y = sp.Symbol("y")
         self.t = sp.Symbol("t")
         self.local_dict = {"x": self.x, "y": self.y, "t": self.t, "e": sp.E, "pi": sp.pi}
+        self.safe_globals = {
+            "__builtins__": {},
+            "Symbol": sp.Symbol,
+            "Integer": sp.Integer,
+            "Float": sp.Float,
+            "Rational": sp.Rational,
+            "sin": sp.sin,
+            "cos": sp.cos,
+            "tan": sp.tan,
+            "cot": sp.cot,
+            "sec": sp.sec,
+            "csc": sp.csc,
+            "asin": sp.asin,
+            "acos": sp.acos,
+            "atan": sp.atan,
+            "sinh": sp.sinh,
+            "cosh": sp.cosh,
+            "tanh": sp.tanh,
+            "exp": sp.exp,
+            "log": sp.log,
+            "ln": sp.log,
+            "sqrt": sp.sqrt,
+            "Abs": sp.Abs,
+            "abs": sp.Abs,
+        }
+
+    def _safe_parse_expr(self, expr_str: str):
+        """Strictly validates and parses a symbolic math expression without builtins or attribute access."""
+        s = (expr_str or "").strip()
+        if not s or len(s) > 200:
+            raise ValueError("Math expression must be between 1 and 200 characters.")
+        if re.search(
+            r"__|\[|\]|\{|\}|lambda|import|eval|exec|getattr|open|[a-zA-Z_)]\s*\.|\.(?![0-9])",
+            s,
+            flags=re.IGNORECASE,
+        ):
+            raise ValueError("Disallowed token or attribute access in math expression.")
+        if not re.fullmatch(r"[0-9a-zA-Z+\-*/^=().,\s]+", s):
+            raise ValueError("Unsupported characters in math expression.")
+        return parse_expr(
+            s,
+            global_dict=self.safe_globals,
+            local_dict=self.local_dict,
+            transformations=TRANSFORMATIONS,
+        )
 
     def _clean_expr_str(self, raw: str) -> str:
         s = raw.strip()
@@ -66,7 +111,7 @@ class SymPyMathSolver:
         if diff_m:
             expr_str = self._clean_expr_str(diff_m.group(1))
             try:
-                expr = parse_expr(expr_str, local_dict=self.local_dict, transformations=TRANSFORMATIONS)
+                expr = self._safe_parse_expr(expr_str)
                 var = sorted(expr.free_symbols, key=lambda s: s.name)[0] if expr.free_symbols else self.x
                 res = sp.simplify(sp.diff(expr, var))
                 reply = (
@@ -93,7 +138,7 @@ class SymPyMathSolver:
         if int_m:
             expr_str = self._clean_expr_str(int_m.group(1))
             try:
-                expr = parse_expr(expr_str, local_dict=self.local_dict, transformations=TRANSFORMATIONS)
+                expr = self._safe_parse_expr(expr_str)
                 var = sorted(expr.free_symbols, key=lambda s: s.name)[0] if expr.free_symbols else self.x
                 res = sp.simplify(sp.integrate(expr, var))
                 reply = (
@@ -118,8 +163,8 @@ class SymPyMathSolver:
             if "=" in eq_str:
                 try:
                     lhs_s, rhs_s = eq_str.split("=", 1)
-                    lhs = parse_expr(lhs_s, local_dict=self.local_dict, transformations=TRANSFORMATIONS)
-                    rhs = parse_expr(rhs_s, local_dict=self.local_dict, transformations=TRANSFORMATIONS)
+                    lhs = self._safe_parse_expr(lhs_s)
+                    rhs = self._safe_parse_expr(rhs_s)
                     syms = sorted((lhs - rhs).free_symbols, key=lambda s: s.name)
                     if not syms:
                         return None
@@ -153,7 +198,7 @@ class SymPyMathSolver:
         if fac_m:
             expr_str = self._clean_expr_str(fac_m.group(1))
             try:
-                expr = parse_expr(expr_str, local_dict=self.local_dict, transformations=TRANSFORMATIONS)
+                expr = self._safe_parse_expr(expr_str)
                 res = sp.factor(expr) if "factor" in low else sp.simplify(expr)
                 op_name = "Factorize" if "factor" in low else "Simplify"
                 reply = (

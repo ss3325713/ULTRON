@@ -51,6 +51,7 @@ from core.proactive_agent import ProactiveAgent
 from core.self_healing import SelfHealingEngine
 from study.backgrounds import BackgroundManager
 from study.gamification import GamificationService
+from study.mentor import StudyMentorService
 from study.router import create_study_router
 
 # System Components
@@ -62,6 +63,13 @@ brain = UltronBrain(db)
 study_repo = brain.mode_manager.study_repo
 study_bg_manager = BackgroundManager(study_repo)
 study_gamification = GamificationService(study_repo)
+study_mentor = StudyMentorService(
+    brain=brain,
+    repo=study_repo,
+    mode_manager=brain.mode_manager,
+    gamification=study_gamification,
+    speaker=speaker,
+)
 brain.scheduler.set_dependencies(brain.executor, speaker)
 brain.mode_manager.set_dependencies(speaker=speaker)
 brain.set_vision_detector(vision)
@@ -883,6 +891,7 @@ app.include_router(
         repo=study_repo,
         bg_manager=study_bg_manager,
         gamification=study_gamification,
+        mentor=study_mentor,
     )
 )
 
