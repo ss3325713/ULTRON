@@ -1,24 +1,50 @@
-"""ULTRON Local Memory and Habit Learning Database."""
+"""ULTRON Local Memory and Habit Learning Database (SQLite + PostgreSQL)."""
 
 import sqlite3
 import json
 import time
 from pathlib import Path
 from typing import Dict, Any, List, Optional
-from config import DATA_DIR
+
+from config import DATA_DIR, DATABASE_URL
+from memory.db_backend import (
+    PostgresConnectionPool,
+    ddl_sqlite_to_postgres,
+    ensure_table_column,
+    insert_returning_id,
+    is_postgres_url,
+    normalize_database_url,
+)
 
 DB_PATH = DATA_DIR / "ultron_memory.db"
 
 
 class MemoryDB:
-    def __init__(self, db_path=DB_PATH):
+    def __init__(self, db_path=DB_PATH, database_url: Optional[str] = None):
         self.db_path = str(db_path)
-        self._configure_wal_once()
+        if database_url is not None:
+            effective_url = normalize_database_url(database_url)
+        elif self.db_path == str(DB_PATH):
+            effective_url = normalize_database_url(DATABASE_URL)
+        else:
+            effective_url = ""
+        self.database_url = effective_url
+        self.is_postgres = is_postgres_url(effective_url)
+        self.dialect = "postgresql" if self.is_postgres else "sqlite"
+        self._pg_pool: Optional[PostgresConnectionPool] = (
+            PostgresConnectionPool(effective_url) if self.is_postgres else None
+        )
+        if not self.is_postgres:
+            self._configure_wal_once()
         self._init_tables()
+
+    def close(self):
+        if self._pg_pool is not None:
+            self._pg_pool.close_all()
 
     def _configure_wal_once(self):
         """Enables WAL journaling once during DB initialization (never repeatedly per connection)."""
-        if self.db_path == ":memory:":
+        if self.is_postgres or self.db_path == ":memory:":
             return
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(self.db_path, timeout=5.0)
@@ -30,6 +56,8 @@ class MemoryDB:
             conn.close()
 
     def _get_connection(self):
+        if self.is_postgres and self._pg_pool is not None:
+            return self._pg_pool.borrow()
         conn = sqlite3.connect(self.db_path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
@@ -37,9 +65,30 @@ class MemoryDB:
         return conn
 
     def verify_integrity(self) -> Dict[str, Any]:
-        """Runs SQLite integrity_check and returns structured health status."""
+        """Runs integrity verification and returns structured health status."""
         conn = self._get_connection()
         try:
+            if self.is_postgres:
+                ping = conn.execute("SELECT 1").fetchone()[0]
+                uv = 0
+                has_meta = conn.execute(
+                    """SELECT 1 FROM information_schema.tables
+                       WHERE table_schema = current_schema() AND table_name = 'ultron_schema_meta'"""
+                ).fetchone()
+                if has_meta:
+                    row = conn.execute(
+                        "SELECT value_int FROM ultron_schema_meta WHERE key = 'user_version'"
+                    ).fetchone()
+                    uv = int(row[0]) if row else 0
+                return {
+                    "ok": (ping == 1),
+                    "integrity": "ok" if ping == 1 else "error",
+                    "dialect": "postgresql",
+                    "journal_mode": "postgresql",
+                    "foreign_keys": 1,
+                    "busy_timeout": 0,
+                    "user_version": uv,
+                }
             res = conn.execute("PRAGMA integrity_check").fetchone()[0]
             jm = conn.execute("PRAGMA journal_mode").fetchone()[0]
             fk = conn.execute("PRAGMA foreign_keys").fetchone()[0]
@@ -48,6 +97,7 @@ class MemoryDB:
             return {
                 "ok": (res == "ok"),
                 "integrity": res,
+                "dialect": "sqlite",
                 "journal_mode": jm,
                 "foreign_keys": int(fk),
                 "busy_timeout": int(bt),
@@ -58,6 +108,8 @@ class MemoryDB:
 
     def create_backup(self, backup_path: str) -> Dict[str, Any]:
         """Creates an atomic online SQLite backup and verifies its integrity."""
+        if self.is_postgres:
+            raise RuntimeError("SQLite file backup is only supported in local SQLite mode.")
         dst_path = Path(backup_path)
         dst_path.parent.mkdir(parents=True, exist_ok=True)
         src = sqlite3.connect(self.db_path, timeout=5.0)
@@ -75,9 +127,7 @@ class MemoryDB:
         return {"backup_path": str(dst_path), "ok": (integrity == "ok"), "integrity": integrity}
 
     def _init_tables(self):
-        with self._get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.executescript("""
+        ddl = """
             CREATE TABLE IF NOT EXISTS chat_history (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp REAL,
@@ -187,12 +237,10 @@ class MemoryDB:
                 completed INTEGER DEFAULT 0,
                 created_at REAL
             );
-            """)
-            # Ensure fsrs_json exists on flashcards for existing databases
-            try:
-                cursor.execute("ALTER TABLE flashcards ADD COLUMN fsrs_json TEXT DEFAULT ''")
-            except Exception:
-                pass
+            """
+        with self._get_connection() as conn:
+            conn.executescript(ddl_sqlite_to_postgres(ddl) if self.is_postgres else ddl)
+            ensure_table_column(conn, "flashcards", "fsrs_json", "TEXT DEFAULT ''")
             conn.commit()
 
     def add_chat(self, role: str, message: str, emotion: str = "neutral", metadata: Optional[Dict] = None):
@@ -231,8 +279,13 @@ class MemoryDB:
 
     def register_tool(self, name: str, description: str, code_path: str):
         with self._get_connection() as conn:
-            conn.cursor().execute(
-                "INSERT OR REPLACE INTO custom_tools (name, description, code_path, created_at) VALUES (?, ?, ?, ?)",
+            conn.execute(
+                """INSERT INTO custom_tools (name, description, code_path, created_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT (name) DO UPDATE SET
+                       description = EXCLUDED.description,
+                       code_path = EXCLUDED.code_path,
+                       created_at = EXCLUDED.created_at""",
                 (name, description, code_path, time.time())
             )
             conn.commit()
@@ -245,8 +298,12 @@ class MemoryDB:
 
     def set_habit(self, key: str, value: Any):
         with self._get_connection() as conn:
-            conn.cursor().execute(
-                "INSERT OR REPLACE INTO user_habits (key, value, updated_at) VALUES (?, ?, ?)",
+            conn.execute(
+                """INSERT INTO user_habits (key, value, updated_at)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT (key) DO UPDATE SET
+                       value = EXCLUDED.value,
+                       updated_at = EXCLUDED.updated_at""",
                 (key, json.dumps(value), time.time())
             )
             conn.commit()
@@ -280,15 +337,15 @@ class MemoryDB:
         now = time.time()
         lt = time.localtime(now)
         with self._get_connection() as conn:
-            cur = conn.cursor()
-            cur.execute(
+            row_id = insert_returning_id(
+                conn,
                 """INSERT INTO mode_history
                    (mode, subject, trigger_type, trigger_phrase, window_title, hour_of_day, day_of_week, started_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (mode, subject, trigger_type, trigger_phrase, window_title, lt.tm_hour, lt.tm_wday, now)
             )
             conn.commit()
-            return cur.lastrowid
+            return row_id
 
     def log_mode_end(self, entry_id: int):
         now = time.time()
@@ -332,15 +389,15 @@ class MemoryDB:
     def add_flashcard(self, topic: str, question: str, answer: str) -> int:
         now = time.time()
         with self._get_connection() as conn:
-            cur = conn.cursor()
-            cur.execute(
+            row_id = insert_returning_id(
+                conn,
                 """INSERT INTO flashcards
                    (topic, question, answer, ease_factor, interval_days, repetitions, next_review_at, created_at)
                    VALUES (?, ?, ?, 2.5, 1, 0, ?, ?)""",
                 (topic.strip(), question.strip(), answer.strip(), now, now)
             )
             conn.commit()
-            return cur.lastrowid
+            return row_id
 
     def get_due_flashcards(self, topic: Optional[str] = None, limit: int = 10) -> List[Dict[str, Any]]:
         now = time.time()
@@ -429,13 +486,13 @@ class MemoryDB:
     # --- Cornell Notes ---
     def add_cornell_note(self, topic: str, cues: str, notes: str, summary: str) -> int:
         with self._get_connection() as conn:
-            cur = conn.cursor()
-            cur.execute(
+            row_id = insert_returning_id(
+                conn,
                 "INSERT INTO cornell_notes (topic, cues, notes, summary, created_at) VALUES (?, ?, ?, ?, ?)",
                 (topic.strip(), cues.strip(), notes.strip(), summary.strip(), time.time())
             )
             conn.commit()
-            return cur.lastrowid
+            return row_id
 
     def get_cornell_notes(self, topic: Optional[str] = None, limit: int = 10) -> List[Dict[str, Any]]:
         with self._get_connection() as conn:
@@ -449,13 +506,13 @@ class MemoryDB:
     # --- Study Deadlines / Exams ---
     def add_study_deadline(self, title: str, subject: str, due_timestamp: float) -> int:
         with self._get_connection() as conn:
-            cur = conn.cursor()
-            cur.execute(
+            row_id = insert_returning_id(
+                conn,
                 "INSERT INTO study_deadlines (title, subject, due_timestamp, completed, created_at) VALUES (?, ?, ?, 0, ?)",
                 (title.strip(), subject.strip(), due_timestamp, time.time())
             )
             conn.commit()
-            return cur.lastrowid
+            return row_id
 
     def get_study_deadlines(self, include_completed: bool = False) -> List[Dict[str, Any]]:
         with self._get_connection() as conn:

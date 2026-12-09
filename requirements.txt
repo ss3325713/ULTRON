@@ -25,6 +25,8 @@ opentelemetry-api==1.45.2
 piper-tts==1.8.0
 propcache==0.5.4
 psutil==7.2.2
+psycopg==3.3.10
+psycopg-binary==3.3.10
 pydantic==2.14.4
 pydantic-core==2.50.5
 python-dotenv==1.2.4

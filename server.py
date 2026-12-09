@@ -203,6 +203,7 @@ async def lifespan(app: FastAPI):
     brain.mode_manager.stop()
     vision.stop()
     activity.stop()
+    db.close()
 
 
 app = FastAPI(

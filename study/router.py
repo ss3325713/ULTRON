@@ -8,11 +8,12 @@ Notice: Gemini/Ollama availability is strictly decoupled from deterministic time
 import asyncio
 import base64
 import json
-import sqlite3
 from typing import Any, Callable, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
+
+from memory.db_backend import DBIntegrityError
 
 from core.mode_manager import ModeManager
 from study.backgrounds import BackgroundManager, MAX_BG_BYTES
@@ -104,7 +105,7 @@ def create_study_router(
                 task_id=req.task_id,
                 commit_id=req.commit_id,
             )
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.post("/timers/countdown/control")
@@ -115,7 +116,7 @@ def create_study_router(
                 kwargs[field] = getattr(req, field)
         try:
             res = mode_manager.control_study_countdown(req.action, **kwargs)
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not res.get("success"):
             raise HTTPException(status_code=400, detail=res.get("message", "Invalid countdown control action"))
@@ -131,7 +132,7 @@ def create_study_router(
                 task_id=req.task_id,
                 commit_id=req.commit_id,
             )
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.post("/timers/stopwatch/control")
@@ -142,7 +143,7 @@ def create_study_router(
                 kwargs[field] = getattr(req, field)
         try:
             res = mode_manager.control_study_stopwatch(req.action, **kwargs)
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not res.get("success"):
             raise HTTPException(status_code=400, detail=res.get("message", "Invalid stopwatch control action"))
@@ -157,7 +158,7 @@ def create_study_router(
                 notes=req.notes,
                 reset_after=req.reset_after,
             )
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     # ==========================================================
@@ -209,7 +210,13 @@ def create_study_router(
 
     @router.get("/backgrounds/file/{bg_id}")
     async def get_background_file(bg_id: str):
-        resolved_path, mime = bg_manager.resolve_uploaded_file(bg_id)
+        resolved_path, blob_bytes, mime = bg_manager.resolve_uploaded_payload(bg_id)
+        if blob_bytes is not None:
+            return Response(
+                content=blob_bytes,
+                media_type=mime,
+                headers={"Cache-Control": "private, max-age=86400"},
+            )
         return FileResponse(path=str(resolved_path), media_type=mime)
 
     @router.put("/backgrounds/preferences")
@@ -274,7 +281,7 @@ def create_study_router(
                 target_weekly_min=req.target_weekly_min,
             )
             return {"subject": subj}
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/subjects/{subject_id}")
@@ -282,7 +289,7 @@ def create_study_router(
         updates = req.model_dump(exclude_unset=True)
         try:
             subj = repo.update_subject(subject_id, updates)
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not subj:
             raise HTTPException(status_code=404, detail="Subject not found.")
@@ -318,7 +325,7 @@ def create_study_router(
                 add_minutes=req.add_minutes,
             )
             return {"topics": topics}
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.delete("/topics")
@@ -355,7 +362,7 @@ def create_study_router(
                 completed=True,
             )
             return res
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     # ==========================================================
@@ -382,7 +389,7 @@ def create_study_router(
                 scheduled_date=req.scheduled_date,
             )
             return {"task": task}
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/tasks/{task_id}")
@@ -392,7 +399,7 @@ def create_study_router(
             raise HTTPException(status_code=400, detail="Invalid task status.")
         try:
             task = repo.update_task(task_id, updates)
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not task:
             raise HTTPException(status_code=404, detail="Task not found.")
@@ -432,7 +439,7 @@ def create_study_router(
                 task_id=req.task_id,
             )
             return {"block": block}
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/planner/{block_id}")
@@ -440,7 +447,7 @@ def create_study_router(
         updates = req.model_dump(exclude_unset=True)
         try:
             blk = repo.update_plan_block(block_id, updates)
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not blk:
             raise HTTPException(status_code=404, detail="Plan block not found.")
@@ -475,7 +482,7 @@ def create_study_router(
                 entry_date=req.entry_date,
             )
             return {"entry": entry}
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/journal/{entry_id}")
@@ -483,7 +490,7 @@ def create_study_router(
         updates = req.model_dump(exclude_unset=True)
         try:
             entry = repo.update_journal_entry(entry_id, updates)
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not entry:
             raise HTTPException(status_code=404, detail="Journal entry not found.")
@@ -602,7 +609,7 @@ def create_study_router(
                 session_id=req.session_id,
             )
             return {"note_id": note["id"], "note": note}
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/notes/{note_id}")
@@ -610,7 +617,7 @@ def create_study_router(
         updates = req.model_dump(exclude_unset=True)
         try:
             note = repo.update_cornell_note(note_id, updates)
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not note:
             raise HTTPException(status_code=404, detail="Cornell note not found.")
@@ -677,7 +684,7 @@ def create_study_router(
                 topic=req.topic,
                 speak=req.speak,
             )
-        except (ValueError, sqlite3.IntegrityError) as e:
+        except (ValueError, DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     return router

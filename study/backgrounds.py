@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 from fastapi import HTTPException, Request
 
-from config import DATA_DIR
+from config import BG_STORAGE_BACKEND, DATA_DIR
 from study.repository import StudyRepository
 
 MAX_BG_BYTES = 5 * 1024 * 1024  # 5 MB
@@ -56,10 +56,19 @@ def _sanitize_label(label: str) -> str:
 class BackgroundManager:
     """Validates, sanitizes, persists, and serves Study Space user backgrounds."""
 
-    def __init__(self, repo: StudyRepository, storage_dir: Optional[Path] = None):
+    def __init__(
+        self,
+        repo: StudyRepository,
+        storage_dir: Optional[Path] = None,
+        storage_backend: Optional[str] = None,
+    ):
         self.repo = repo
         self.storage_dir = (storage_dir or STUDY_BG_DIR).resolve()
-        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        self.storage_backend = (storage_backend or BG_STORAGE_BACKEND or "local").strip().lower()
+        if getattr(self.repo.db, "is_postgres", False):
+            self.storage_backend = "database"
+        if self.storage_backend != "database":
+            self.storage_dir.mkdir(parents=True, exist_ok=True)
 
     async def read_bounded_stream(self, request: Request) -> bytes:
         """Enforces MAX_BG_BYTES limit while streaming HTTP request body."""
@@ -134,28 +143,32 @@ class BackgroundManager:
         return clean_bytes, ext, mime, width, height
 
     def save_uploaded_image(self, raw_bytes: bytes, label: str = "Custom Background") -> Dict[str, Any]:
-        """Validates, sanitizes, writes atomically to data/study_backgrounds/, and registers metadata."""
+        """Validates, sanitizes, stores safely (local disk or DB blob), and registers metadata."""
         clean_bytes, ext, mime, width, height = self.validate_and_reencode(raw_bytes)
         bg_id = uuid.uuid4().hex
         stored_filename = f"{bg_id}{ext}"
-        target_path = (self.storage_dir / stored_filename).resolve()
-        if not target_path.is_relative_to(self.storage_dir):
-            raise HTTPException(status_code=400, detail="Invalid target storage path.")
-
-        tmp_path = self.storage_dir / f".tmp_{stored_filename}"
-        try:
-            with open(tmp_path, "wb") as f:
-                f.write(clean_bytes)
-            os.replace(tmp_path, target_path)
-            os.chmod(target_path, 0o600)
-        finally:
-            if tmp_path.exists():
-                try:
-                    tmp_path.unlink()
-                except Exception:
-                    pass
-
         digest = hashlib.sha256(clean_bytes).hexdigest()
+
+        use_db_blobs = (self.storage_backend == "database") or getattr(self.repo.db, "is_postgres", False)
+        if not use_db_blobs:
+            self.storage_dir.mkdir(parents=True, exist_ok=True)
+            target_path = (self.storage_dir / stored_filename).resolve()
+            if not target_path.is_relative_to(self.storage_dir):
+                raise HTTPException(status_code=400, detail="Invalid target storage path.")
+
+            tmp_path = self.storage_dir / f".tmp_{stored_filename}"
+            try:
+                with open(tmp_path, "wb") as f:
+                    f.write(clean_bytes)
+                os.replace(tmp_path, target_path)
+                os.chmod(target_path, 0o600)
+            finally:
+                if tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except Exception:
+                        pass
+
         return self.repo.register_background(
             bg_id=bg_id,
             label=_sanitize_label(label),
@@ -166,7 +179,35 @@ class BackgroundManager:
             size_bytes=len(clean_bytes),
             sha256=digest,
             kind="uploaded",
+            image_bytes=clean_bytes if use_db_blobs else None,
         )
+
+    def resolve_uploaded_payload(self, bg_id: str) -> Tuple[Optional[Path], Optional[bytes], str]:
+        """Validates `bg_id` strictly and resolves either DB blob bytes or safe local path."""
+        if not ALLOWED_BG_ID_RE.fullmatch(bg_id or ""):
+            raise HTTPException(status_code=404, detail="Background not found.")
+        meta = self.repo.get_background(bg_id)
+        if not meta or meta.get("kind") != "uploaded":
+            raise HTTPException(status_code=404, detail="Background not found.")
+
+        use_db_blobs = (self.storage_backend == "database") or getattr(self.repo.db, "is_postgres", False)
+        if use_db_blobs:
+            blob = self.repo.get_background_blob(bg_id)
+            if blob and blob.get("image_bytes"):
+                return None, blob["image_bytes"], blob.get("mime_type") or meta["mime_type"]
+
+        fname = meta.get("stored_filename", "")
+        if not fname or "/" in fname or "\\" in fname or ".." in fname:
+            raise HTTPException(status_code=404, detail="Invalid background filename.")
+
+        resolved = (self.storage_dir / fname).resolve()
+        if resolved.is_relative_to(self.storage_dir) and resolved.is_file():
+            return resolved, None, meta["mime_type"]
+
+        blob = self.repo.get_background_blob(bg_id)
+        if blob and blob.get("image_bytes"):
+            return None, blob["image_bytes"], blob.get("mime_type") or meta["mime_type"]
+        raise HTTPException(status_code=404, detail="Background file missing.")
 
     def resolve_uploaded_file(self, bg_id: str) -> Tuple[Path, str]:
         """Validates `bg_id` strictly and resolves safe path inside data/study_backgrounds/."""

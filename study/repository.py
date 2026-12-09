@@ -22,8 +22,16 @@ from zoneinfo import ZoneInfo
 
 from config import APP_TIMEZONE, DATA_DIR
 from memory.db import MemoryDB
+from memory.db_backend import (
+    DBIntegrityError,
+    ddl_sqlite_to_postgres,
+    ensure_table_column,
+    get_table_columns,
+    insert_returning_id,
+    is_postgres_conn,
+)
 
-STUDY_SCHEMA_VERSION = 1
+STUDY_SCHEMA_VERSION = 2
 
 DEFAULT_STUDY_PREFS: Dict[str, Any] = {
     "active_background_id": "builtin_library_lamp",
@@ -172,6 +180,19 @@ def local_day_key(ts: Optional[float] = None) -> str:
     return dt.strftime("%Y-%m-%d")
 
 
+def _day_bounds_epoch(day_key: str) -> Tuple[float, float]:
+    """Returns [start_epoch, end_epoch) for a YYYY-MM-DD key in APP_TIMEZONE cleanly across SQLite/Postgres."""
+    base_dt = datetime.strptime(day_key.strip(), "%Y-%m-%d")
+    tz = _get_app_timezone()
+    if tz is not None:
+        start_dt = base_dt.replace(tzinfo=tz)
+        end_dt = (base_dt + timedelta(days=1)).replace(tzinfo=tz)
+    else:
+        start_dt = base_dt
+        end_dt = base_dt + timedelta(days=1)
+    return (start_dt.timestamp(), end_dt.timestamp())
+
+
 class StudyRepository:
     """Database repository for ULTRON Study Space backed by MemoryDB SQLite."""
 
@@ -193,21 +214,23 @@ class StudyRepository:
             conn.close()
 
     @staticmethod
-    def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
-        rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
-        return {r["name"] for r in rows}
+    def _table_columns(conn: Any, table: str) -> set[str]:
+        return get_table_columns(conn, table)
 
-    def _ensure_column(self, conn: sqlite3.Connection, table: str, column: str, definition: str):
-        cols = self._table_columns(conn, table)
-        if column not in cols:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    def _ensure_column(self, conn: Any, table: str, column: str, definition: str):
+        ensure_table_column(conn, table, column, definition)
 
     def apply_migrations(self) -> Dict[str, Any]:
         """Idempotently creates Study Space tables, additive columns, indexes, and seeds."""
         with self._connect() as conn:
-            # 1. Parent catalog tables first (so foreign keys resolve cleanly)
-            conn.executescript(
-                """
+            pg = is_postgres_conn(conn)
+            ddl_parent = """
+                CREATE TABLE IF NOT EXISTS ultron_schema_meta (
+                    key TEXT PRIMARY KEY,
+                    value_int INTEGER NOT NULL DEFAULT 0,
+                    updated_at REAL NOT NULL DEFAULT 0.0
+                );
+
                 CREATE TABLE IF NOT EXISTS study_subjects (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL UNIQUE,
@@ -284,6 +307,15 @@ class StudyRepository:
                     created_at REAL NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS study_background_blobs (
+                    bg_id TEXT PRIMARY KEY REFERENCES study_backgrounds(id) ON DELETE CASCADE,
+                    mime_type TEXT NOT NULL,
+                    image_bytes BLOB NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS study_goals (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     scope TEXT NOT NULL DEFAULT 'daily',
@@ -322,7 +354,8 @@ class StudyRepository:
                     updated_at REAL NOT NULL
                 );
                 """
-            )
+            # 1. Parent catalog tables first (so foreign keys resolve cleanly)
+            conn.executescript(ddl_sqlite_to_postgres(ddl_parent) if pg else ddl_parent)
 
             # 2. Additive column upgrades on existing ULTRON tables
             self._ensure_column(conn, "study_sessions", "commit_id", "TEXT")
@@ -354,8 +387,7 @@ class StudyRepository:
             self._ensure_column(conn, "cornell_notes", "updated_at", "REAL DEFAULT 0.0")
 
             # 3. Child tables referencing study_sessions / cornell_notes
-            conn.executescript(
-                """
+            ddl_child = """
                 CREATE TABLE IF NOT EXISTS revision_journal (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     subject_id INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL,
@@ -383,34 +415,38 @@ class StudyRepository:
                 CREATE INDEX IF NOT EXISTS idx_revision_journal_date
                     ON revision_journal(entry_date DESC);
                 """
-            )
+            conn.executescript(ddl_sqlite_to_postgres(ddl_child) if pg else ddl_child)
 
-            # 4. Safe idempotent seeding (INSERT OR IGNORE; never overwrites user rows)
+            # 4. Safe idempotent seeding (ON CONFLICT DO NOTHING; portable across SQLite & PostgreSQL)
             now = time.time()
             conn.execute(
-                """INSERT OR IGNORE INTO study_timer_state
+                """INSERT INTO study_timer_state
                    (slot, status, preset_key, phase, duration_sec, work_sec, short_break_sec, long_break_sec, target_cycles, updated_at)
-                   VALUES ('countdown', 'idle', 'pomodoro_25_5', 'work', 1500, 1500, 300, 900, 4, ?)""",
+                   VALUES ('countdown', 'idle', 'pomodoro_25_5', 'work', 1500, 1500, 300, 900, 4, ?)
+                   ON CONFLICT (slot) DO NOTHING""",
                 (now,),
             )
             conn.execute(
-                """INSERT OR IGNORE INTO study_timer_state
+                """INSERT INTO study_timer_state
                    (slot, status, preset_key, phase, duration_sec, updated_at)
-                   VALUES ('stopwatch', 'idle', 'stopwatch', 'stopwatch', 0, ?)""",
+                   VALUES ('stopwatch', 'idle', 'stopwatch', 'stopwatch', 0, ?)
+                   ON CONFLICT (slot) DO NOTHING""",
                 (now,),
             )
             for bg in BUILTIN_BACKGROUNDS:
                 conn.execute(
-                    """INSERT OR IGNORE INTO study_backgrounds
+                    """INSERT INTO study_backgrounds
                        (id, label, kind, stored_filename, mime_type, width, height, size_bytes, sha256, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', ?)""",
+                       VALUES (?, ?, ?, ?, ?, ?, ?, 0, '', ?)
+                       ON CONFLICT (id) DO NOTHING""",
                     (bg["id"], bg["label"], bg["kind"], bg["stored_filename"], bg["mime_type"], bg["width"], bg["height"], now),
                 )
             for ach in ACHIEVEMENTS_CATALOG:
                 conn.execute(
-                    """INSERT OR IGNORE INTO achievements
+                    """INSERT INTO achievements
                        (code, title, description, category, threshold, progress_value, unlocked_at)
-                       VALUES (?, ?, ?, ?, ?, 0.0, NULL)""",
+                       VALUES (?, ?, ?, ?, ?, 0.0, NULL)
+                       ON CONFLICT (code) DO NOTHING""",
                     (ach["code"], ach["title"], ach["description"], ach["category"], ach["threshold"]),
                 )
             existing_goal = conn.execute(
@@ -422,9 +458,22 @@ class StudyRepository:
                     (now,),
                 )
 
-            cur_ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
-            if cur_ver < STUDY_SCHEMA_VERSION:
-                conn.execute(f"PRAGMA user_version = {STUDY_SCHEMA_VERSION}")
+            if pg:
+                conn.execute(
+                    """INSERT INTO ultron_schema_meta (key, value_int, updated_at)
+                       VALUES ('user_version', ?, ?)
+                       ON CONFLICT (key) DO UPDATE SET
+                           value_int = CASE
+                               WHEN ultron_schema_meta.value_int < EXCLUDED.value_int THEN EXCLUDED.value_int
+                               ELSE ultron_schema_meta.value_int
+                           END,
+                           updated_at = EXCLUDED.updated_at""",
+                    (STUDY_SCHEMA_VERSION, now),
+                )
+            else:
+                cur_ver = int(conn.execute("PRAGMA user_version").fetchone()[0])
+                if cur_ver < STUDY_SCHEMA_VERSION:
+                    conn.execute(f"PRAGMA user_version = {STUDY_SCHEMA_VERSION}")
 
         # Seed default prefs without clobbering existing user settings
         if self.db.get_habit("study_space_prefs") is None:
@@ -558,7 +607,8 @@ class StudyRepository:
                 return {"duplicate": True, "session": dict(existing)}
 
             try:
-                cur = conn.execute(
+                row_id = insert_returning_id(
+                    conn,
                     """INSERT INTO study_sessions
                        (start_time, end_time, subject, target_minutes, actual_minutes,
                         focus_score, distraction_count, notes, commit_id, timer_mode,
@@ -585,13 +635,13 @@ class StudyRepository:
                         1 if completed else 0,
                     ),
                 )
-                row_id = cur.lastrowid
                 if completed and task_id and t_mode == "countdown" and pomodoro_phase == "work":
                     conn.execute(
                         "UPDATE study_tasks SET completed_pomodoros = completed_pomodoros + 1 WHERE id = ?",
                         (task_id,),
                     )
-            except sqlite3.IntegrityError:
+            except DBIntegrityError:
+                conn.rollback()
                 row = conn.execute(
                     "SELECT * FROM study_sessions WHERE commit_id = ?", (clean_commit,)
                 ).fetchone()
@@ -616,11 +666,12 @@ class StudyRepository:
     def list_sessions(self, day_key: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             if day_key:
+                start_b, end_b = _day_bounds_epoch(day_key)
                 rows = conn.execute(
                     """SELECT * FROM study_sessions
-                       WHERE date(end_time, 'unixepoch', 'localtime') = ?
+                       WHERE COALESCE(end_time, start_time) >= ? AND COALESCE(end_time, start_time) < ?
                        ORDER BY start_time DESC LIMIT ?""",
-                    (day_key, int(limit)),
+                    (start_b, end_b, int(limit)),
                 ).fetchall()
             else:
                 rows = conn.execute(
@@ -631,12 +682,13 @@ class StudyRepository:
 
     def recompute_daily_rollup(self, day_key: str) -> Dict[str, Any]:
         """Recomputes countdown, stopwatch, and union-merged active minutes for `day_key`."""
+        start_b, end_b = _day_bounds_epoch(day_key)
         with self._connect() as conn:
             rows = conn.execute(
                 """SELECT start_time, end_time, actual_minutes, timer_mode, pomodoro_phase, completed
                    FROM study_sessions
-                   WHERE date(COALESCE(end_time, start_time), 'unixepoch', 'localtime') = ?""",
-                (day_key,),
+                   WHERE COALESCE(end_time, start_time) >= ? AND COALESCE(end_time, start_time) < ?""",
+                (start_b, end_b),
             ).fetchall()
 
             goal_row = conn.execute(
@@ -691,14 +743,10 @@ class StudyRepository:
 
     def recompute_all_daily_rollups(self) -> int:
         with self._connect() as conn:
-            days = [
-                r["dk"]
-                for r in conn.execute(
-                    """SELECT DISTINCT date(COALESCE(end_time, start_time), 'unixepoch', 'localtime') as dk
-                       FROM study_sessions WHERE COALESCE(end_time, start_time) IS NOT NULL"""
-                ).fetchall()
-                if r["dk"]
-            ]
+            ts_rows = conn.execute(
+                "SELECT COALESCE(end_time, start_time) as ts FROM study_sessions WHERE COALESCE(end_time, start_time) IS NOT NULL"
+            ).fetchall()
+            days = sorted({local_day_key(float(r["ts"])) for r in ts_rows if r["ts"] is not None})
         for dk in days:
             self.recompute_daily_rollup(dk)
         return len(days)
@@ -720,12 +768,13 @@ class StudyRepository:
             raise ValueError("Subject name is required")
         now = time.time()
         with self._connect() as conn:
-            cur = conn.execute(
+            sid = insert_returning_id(
+                conn,
                 """INSERT INTO study_subjects (name, color_hex, icon, target_weekly_min, archived, created_at)
                    VALUES (?, ?, ?, ?, 0, ?)""",
                 (clean, color_hex, icon, int(target_weekly_min), now),
             )
-            row = conn.execute("SELECT * FROM study_subjects WHERE id = ?", (cur.lastrowid,)).fetchone()
+            row = conn.execute("SELECT * FROM study_subjects WHERE id = ?", (sid,)).fetchone()
             return dict(row)
 
     def update_subject(self, subject_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -853,13 +902,14 @@ class StudyRepository:
             raise ValueError("Task title is required")
         now = time.time()
         with self._connect() as conn:
-            cur = conn.execute(
+            tid = insert_returning_id(
+                conn,
                 """INSERT INTO study_tasks
                    (subject_id, topic_text, title, description, status, priority, estimated_pomodoros, due_date, scheduled_date, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (subject_id, topic_text.strip(), clean, description, status, int(priority), max(1, int(estimated_pomodoros)), due_date, scheduled_date, now),
             )
-            r = conn.execute("SELECT * FROM study_tasks WHERE id = ?", (cur.lastrowid,)).fetchone()
+            r = conn.execute("SELECT * FROM study_tasks WHERE id = ?", (tid,)).fetchone()
             return dict(r)
 
     def update_task(self, task_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -947,12 +997,13 @@ class StudyRepository:
         clean_hhmm = (start_hhmm or "").strip() or "09:00"
         now = time.time()
         with self._connect() as conn:
-            cur = conn.execute(
+            bid = insert_returning_id(
+                conn,
                 """INSERT INTO study_plan_blocks (plan_date, subject_id, task_id, title, start_hhmm, duration_min, status, created_at)
                    VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?)""",
                 (clean_date, subject_id, task_id, clean_title, clean_hhmm, max(5, int(duration_min)), now),
             )
-            r = conn.execute("SELECT * FROM study_plan_blocks WHERE id = ?", (cur.lastrowid,)).fetchone()
+            r = conn.execute("SELECT * FROM study_plan_blocks WHERE id = ?", (bid,)).fetchone()
             return dict(r)
 
     # ==========================================================
@@ -985,13 +1036,14 @@ class StudyRepository:
         e_date = entry_date or local_day_key(now)
         conf = max(1, min(5, int(confidence)))
         with self._connect() as conn:
-            cur = conn.execute(
+            jid = insert_returning_id(
+                conn,
                 """INSERT INTO revision_journal
                    (subject_id, topic_text, session_id, cornell_note_id, entry_date, summary, key_takeaways, mistakes_or_gaps, confidence, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (subject_id, topic_text.strip(), session_id, cornell_note_id, e_date, clean, key_takeaways, mistakes_or_gaps, conf, now, now),
             )
-            r = conn.execute("SELECT * FROM revision_journal WHERE id = ?", (cur.lastrowid,)).fetchone()
+            r = conn.execute("SELECT * FROM revision_journal WHERE id = ?", (jid,)).fetchone()
         self.evaluate_achievements()
         return dict(r)
 
@@ -1017,6 +1069,7 @@ class StudyRepository:
         size_bytes: int,
         sha256: str,
         kind: str = "uploaded",
+        image_bytes: Optional[bytes] = None,
     ) -> Dict[str, Any]:
         now = time.time()
         with self._connect() as conn:
@@ -1026,6 +1079,17 @@ class StudyRepository:
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (bg_id, label.strip() or "Custom Wallpaper", kind, stored_filename, mime_type, int(width), int(height), int(size_bytes), sha256, now),
             )
+            if image_bytes is not None:
+                conn.execute(
+                    """INSERT INTO study_background_blobs (bg_id, mime_type, image_bytes, sha256, size_bytes, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT (bg_id) DO UPDATE SET
+                           mime_type = EXCLUDED.mime_type,
+                           image_bytes = EXCLUDED.image_bytes,
+                           sha256 = EXCLUDED.sha256,
+                           size_bytes = EXCLUDED.size_bytes""",
+                    (bg_id, mime_type, bytes(image_bytes), sha256, len(image_bytes), now),
+                )
             r = conn.execute("SELECT * FROM study_backgrounds WHERE id = ?", (bg_id,)).fetchone()
             return dict(r)
 
@@ -1038,6 +1102,36 @@ class StudyRepository:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM study_backgrounds WHERE id = ? AND kind = 'uploaded'", (bg_id,))
             return cur.rowcount > 0
+
+    def save_background_blob(self, *, bg_id: str, mime_type: str, image_bytes: bytes, sha256: str) -> None:
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT INTO study_background_blobs (bg_id, mime_type, image_bytes, sha256, size_bytes, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (bg_id) DO UPDATE SET
+                       mime_type = EXCLUDED.mime_type,
+                       image_bytes = EXCLUDED.image_bytes,
+                       sha256 = EXCLUDED.sha256,
+                       size_bytes = EXCLUDED.size_bytes""",
+                (bg_id, mime_type, bytes(image_bytes), sha256, len(image_bytes), now),
+            )
+
+    def get_background_blob(self, bg_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            r = conn.execute(
+                "SELECT bg_id, mime_type, image_bytes, sha256, size_bytes FROM study_background_blobs WHERE bg_id = ?",
+                (bg_id,),
+            ).fetchone()
+            if not r:
+                return None
+            return {
+                "bg_id": r["bg_id"],
+                "mime_type": r["mime_type"],
+                "image_bytes": bytes(r["image_bytes"]),
+                "sha256": r["sha256"],
+                "size_bytes": int(r["size_bytes"]),
+            }
 
     # ==========================================================
     # STREAKS, ROLLUPS & ACHIEVEMENTS
@@ -1315,12 +1409,13 @@ class StudyRepository:
             raise ValueError("Cornell note topic is required.")
         now = time.time()
         with self._connect() as conn:
-            cur = conn.execute(
+            nid = insert_returning_id(
+                conn,
                 """INSERT INTO cornell_notes (topic, cues, notes, summary, subject_id, session_id, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (clean_topic, cues.strip(), notes.strip(), summary.strip(), subject_id, session_id, now, now),
             )
-            r = conn.execute("SELECT * FROM cornell_notes WHERE id = ?", (cur.lastrowid,)).fetchone()
+            r = conn.execute("SELECT * FROM cornell_notes WHERE id = ?", (nid,)).fetchone()
             return dict(r)
 
     def update_cornell_note(self, note_id: int, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1370,11 +1465,11 @@ class StudyRepository:
                 conn.execute("UPDATE study_goals SET target_minutes = ? WHERE id = ?", (target, row["id"]))
                 gid = row["id"]
             else:
-                cur = conn.execute(
+                gid = insert_returning_id(
+                    conn,
                     "INSERT INTO study_goals (scope, subject_id, target_minutes, active, created_at) VALUES ('daily', NULL, ?, 1, ?)",
                     (target, now),
                 )
-                gid = cur.lastrowid
             res = conn.execute("SELECT * FROM study_goals WHERE id = ?", (gid,)).fetchone()
         self.update_prefs({"daily_goal_min": target})
         self.recompute_daily_rollup(local_day_key())
@@ -1387,13 +1482,12 @@ class StudyRepository:
                 """SELECT subject,
                           MAX(subject_id) as subject_id,
                           COUNT(*) as sessions_count,
-                          ROUND(SUM(CASE WHEN COALESCE(timer_mode, 'countdown') = 'countdown' THEN COALESCE(actual_minutes, 0) ELSE 0 END), 2) as countdown_minutes,
-                          ROUND(SUM(CASE WHEN timer_mode = 'stopwatch' THEN COALESCE(actual_minutes, 0) ELSE 0 END), 2) as stopwatch_minutes,
-                          ROUND(AVG(COALESCE(focus_score, 100.0)), 1) as avg_focus_score
+                          SUM(CASE WHEN COALESCE(timer_mode, 'countdown') = 'countdown' THEN COALESCE(actual_minutes, 0) ELSE 0 END) as countdown_minutes,
+                          SUM(CASE WHEN timer_mode = 'stopwatch' THEN COALESCE(actual_minutes, 0) ELSE 0 END) as stopwatch_minutes,
+                          AVG(COALESCE(focus_score, 100.0)) as avg_focus_score
                    FROM study_sessions
                    WHERE COALESCE(end_time, start_time) >= ?
-                   GROUP BY subject
-                   ORDER BY (countdown_minutes + stopwatch_minutes) DESC""",
+                   GROUP BY subject""",
                 (cutoff,),
             ).fetchall()
             subj_rows = conn.execute(
@@ -1411,11 +1505,15 @@ class StudyRepository:
             if subj_meta is None:
                 subj_meta = by_name.get(str(item.get("subject") or "").strip().lower())
 
-            cd_min = float(item.get("countdown_minutes") or 0.0)
-            sw_min = float(item.get("stopwatch_minutes") or 0.0)
+            cd_min = round(float(item.get("countdown_minutes") or 0.0), 2)
+            sw_min = round(float(item.get("stopwatch_minutes") or 0.0), 2)
+            item["countdown_minutes"] = cd_min
+            item["stopwatch_minutes"] = sw_min
+            item["avg_focus_score"] = round(float(item.get("avg_focus_score") or 100.0), 1)
             item["subject_id"] = int(subj_meta["id"]) if subj_meta else sid
             item["color_hex"] = str(subj_meta["color_hex"]) if subj_meta else "#d99b43"
             item["target_weekly_min"] = int(subj_meta["target_weekly_min"]) if subj_meta else 0
             item["total_minutes"] = round(cd_min + sw_min, 2)
             enriched.append(item)
+        enriched.sort(key=lambda x: x["total_minutes"], reverse=True)
         return enriched
