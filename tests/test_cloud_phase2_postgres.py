@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -31,15 +32,30 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 PG_BIN_DIR = Path("/usr/lib/postgresql/16/bin")
-SCREENSHOTS_DIR = Path(
-    "/home/sumit/.gemini/antigravity/brain/7bdedd2f-85e9-4dc0-8e2e-2c50f295a4da/qa-audit/screenshots"
-)
+SCREENSHOTS_DIR = Path("/tmp/ultron-qa-artifacts/screenshots")
 
 
 def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return int(s.getsockname()[1])
+
+
+def _stop_chrome_process_group(proc: subprocess.Popen):
+    """Stop Chrome and child processes before cleaning the temporary browser profile."""
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait(timeout=4)
 
 
 def _make_sample_png_bytes(width: int = 400, height: int = 300) -> bytes:
@@ -363,6 +379,7 @@ class CloudPhase2PostgresTests(unittest.TestCase):
                 ],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                start_new_session=True,
             )
             ws = None
             recv_task = None
@@ -473,12 +490,7 @@ class CloudPhase2PostgresTests(unittest.TestCase):
                         pass
                 if ws:
                     await ws.close()
-                if chrome_proc.poll() is None:
-                    chrome_proc.terminate()
-                    try:
-                        chrome_proc.wait(timeout=4)
-                    except subprocess.TimeoutExpired:
-                        chrome_proc.kill()
+                _stop_chrome_process_group(chrome_proc)
 
     def _spawn_cloud_server(self, port: int, data_dir: Path, pg_dsn: str, token: str, secret: str) -> subprocess.Popen:
         env = os.environ.copy()

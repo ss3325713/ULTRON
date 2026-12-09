@@ -20,7 +20,7 @@ import asyncio
 import base64
 import json
 import os
-import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -34,9 +34,7 @@ from urllib.parse import urlparse
 import httpx
 import websockets
 
-SCREENSHOTS_DIR = Path(
-    "/home/sumit/.gemini/antigravity/brain/7bdedd2f-85e9-4dc0-8e2e-2c50f295a4da/qa-audit/screenshots"
-)
+SCREENSHOTS_DIR = Path("/tmp/ultron-qa-artifacts/screenshots")
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
@@ -51,23 +49,23 @@ def _free_port() -> int:
 
 def _wait_healthz(base_url: str, timeout: float = 15.0) -> dict:
     deadline = time.time() + timeout
+    last_response = "no response"
     while time.time() < deadline:
         try:
             r = httpx.get(f"{base_url}/healthz", timeout=2.0)
-            if r.status_code == 200:
+            if r.status_code in (200, 503):
                 return r.json()
+            last_response = f"HTTP {r.status_code}: {r.text[:300]}"
         except Exception:
-            pass
+            last_response = "request failed"
         time.sleep(0.2)
-    raise RuntimeError(f"Server did not become healthy at {base_url}")
+    raise RuntimeError(f"Server did not become healthy at {base_url}; last response: {last_response}")
 
 
 def _copy_isolated_data_dir(tmp_dir: str) -> str:
+    """Return a fresh test-only data directory; never copy private live study data."""
     data_dst = Path(tmp_dir) / "data"
     data_dst.mkdir(parents=True, exist_ok=True)
-    src_db = ROOT_DIR / "data" / "ultron_memory.db"
-    if src_db.exists():
-        shutil.copy2(src_db, data_dst / "ultron_memory.db")
     return str(data_dst)
 
 
@@ -81,6 +79,7 @@ def _launch_server(env_overrides: dict) -> tuple[subprocess.Popen, str, int]:
     proc = subprocess.Popen(
         [
             sys.executable,
+            "-u",
             "-m",
             "uvicorn",
             "server:app",
@@ -119,6 +118,23 @@ def _stop_server(proc: subprocess.Popen):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.communicate(timeout=4)
+
+
+def _stop_process_group(proc: subprocess.Popen):
+    """Stop Chrome and its helper processes before removing its temporary profile."""
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait(timeout=4)
 
 
 class CloudPhase1Tests(unittest.TestCase):
@@ -174,10 +190,13 @@ class CloudPhase1Tests(unittest.TestCase):
                 }
             )
             try:
-                hz = httpx.get(f"{base_url}/healthz", timeout=3.0).json()
-                self.assertEqual(hz["status"], "ok")
+                health = httpx.get(f"{base_url}/healthz", timeout=3.0)
+                hz = health.json()
+                self.assertEqual(health.status_code, 503)
+                self.assertEqual(hz["status"], "not_ready")
                 self.assertEqual(hz["mode"], "cloud")
                 self.assertFalse(hz["cloud_configured"])
+                self.assertTrue(hz["database_ready"])
 
                 proxy_headers = {
                     "Host": "ultron-cloud.onrender.com",
@@ -234,8 +253,14 @@ class CloudPhase1Tests(unittest.TestCase):
                 }
             )
             try:
-                hz = httpx.get(f"{base_url}/healthz", timeout=3.0).json()
-                self.assertEqual(hz, {"status": "ok", "mode": "cloud", "cloud_configured": True})
+                health = httpx.get(f"{base_url}/healthz", timeout=3.0)
+                self.assertEqual(health.status_code, 200)
+                self.assertEqual(health.json(), {
+                    "status": "ok",
+                    "mode": "cloud",
+                    "cloud_configured": True,
+                    "database_ready": True,
+                })
 
                 proxy_hdrs = {
                     "Host": "ultron-cloud.onrender.com",
@@ -397,6 +422,7 @@ class CloudPhase1Tests(unittest.TestCase):
                 ],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                start_new_session=True,
             )
             ws = None
             recv_task = None
@@ -532,12 +558,7 @@ class CloudPhase1Tests(unittest.TestCase):
                         pass
                 if ws:
                     await ws.close()
-                if chrome_proc.poll() is None:
-                    chrome_proc.terminate()
-                    try:
-                        chrome_proc.wait(timeout=4)
-                    except subprocess.TimeoutExpired:
-                        chrome_proc.kill()
+                _stop_process_group(chrome_proc)
 
     def test_local_mode_still_auto_issues_cookie(self):
         with tempfile.TemporaryDirectory(prefix="ultron_local_preserve_") as tmp:

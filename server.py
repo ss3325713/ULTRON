@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import posixpath
 import re
 import secrets
@@ -63,6 +64,8 @@ from study.backgrounds import BackgroundManager
 from study.gamification import GamificationService
 from study.mentor import StudyMentorService
 from study.router import create_study_router
+
+logger = logging.getLogger("ultron.server")
 
 # System Components
 db = MemoryDB()
@@ -187,23 +190,35 @@ async def lifespan(app: FastAPI):
     global main_loop
     main_loop = asyncio.get_running_loop()
 
-    print(f"[ULTRON] Booting subsystems (Mode: {ULTRON_DEPLOYMENT_MODE}, Desktop: {ENABLE_DESKTOP_CONTROL}, Ollama: {ENABLE_OLLAMA})...")
+    logger.info(
+        "Starting ULTRON subsystems (mode=%s, desktop=%s, ollama=%s)",
+        ULTRON_DEPLOYMENT_MODE,
+        ENABLE_DESKTOP_CONTROL,
+        ENABLE_OLLAMA,
+    )
     if IS_CLOUD_DEPLOYMENT:
         for issue in get_cloud_security_issues():
-            print(f"[ULTRON CLOUD SECURITY WARNING] {issue}")
+            logger.warning("Cloud configuration issue: %s", issue)
     # Do NOT start continuous webcam recording automatically; starts only on explicit Live Camera click.
     if ENABLE_DESKTOP_CONTROL:
         activity.start()
     brain.mode_manager.start()
     guardian.start()
-    asyncio.create_task(state_broadcast_loop())
-    yield
-    print("[ULTRON] Shutting down subsystems...")
-    guardian.stop()
-    brain.mode_manager.stop()
-    vision.stop()
-    activity.stop()
-    db.close()
+    state_task = asyncio.create_task(state_broadcast_loop(), name="ultron-state-broadcast")
+    try:
+        yield
+    finally:
+        logger.info("Stopping ULTRON subsystems")
+        state_task.cancel()
+        try:
+            await state_task
+        except asyncio.CancelledError:
+            pass
+        guardian.stop()
+        brain.mode_manager.stop()
+        vision.stop()
+        activity.stop()
+        db.close()
 
 
 app = FastAPI(
@@ -474,12 +489,17 @@ class AuthLoginRequest(BaseModel):
 
 @app.get("/healthz")
 async def healthz_endpoint():
-    """Lightweight unauthenticated platform health check returning no secrets or user data."""
-    return {
-        "status": "ok",
+    """Lightweight readiness check that returns no secrets or user data."""
+    cloud_configured = (not IS_CLOUD_DEPLOYMENT) or (len(get_cloud_security_issues()) == 0)
+    database_ready = db.health_check()
+    ready = cloud_configured and database_ready
+    body = {
+        "status": "ok" if ready else "not_ready",
         "mode": ULTRON_DEPLOYMENT_MODE,
-        "cloud_configured": (not IS_CLOUD_DEPLOYMENT) or (len(get_cloud_security_issues()) == 0),
+        "cloud_configured": cloud_configured,
+        "database_ready": database_ready,
     }
+    return JSONResponse(body, status_code=200 if ready else 503)
 
 
 @app.get("/login", response_class=HTMLResponse)

@@ -1,0 +1,51 @@
+services:
+  - type: web
+    name: ultron-study-cloud
+    runtime: python
+    plan: free
+    region: singapore
+    healthCheckPath: /healthz
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn server:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips='*'
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.3"
+      - key: ULTRON_DEPLOYMENT_MODE
+        value: cloud
+      - key: APP_TIMEZONE
+        value: Asia/Kolkata
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      - key: BG_STORAGE_BACKEND
+        value: database
+      - key: ENABLE_OLLAMA
+        value: "false"
+      - key: ENABLE_DESKTOP_CONTROL
+        value: "false"
+      - key: VISION_ENABLED
+        value: "false"
+      - key: SSL_ENABLED
+        value: "false"
+      - key: ALLOW_LAN_ACCESS
+        value: "false"
+      - key: SPEAKER_OUTPUT_TARGET
+        value: browser
+      - key: ULTRON_SESSION_TTL_SEC
+        value: "43200"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ULTRON_API_TOKEN
+        sync: false
+      - key: ULTRON_SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ultron-postgres
+          property: connectionString
+
+databases:
+  - name: ultron-postgres
+    plan: free
+    region: singapore
+    databaseName: ultron
+    user: ultron

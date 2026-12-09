@@ -51,7 +51,11 @@ Or directly with the virtual environment:
      ```bash
      sudo ufw allow in on wlo1 from 192.168.31.0/24 to any port 8443 proto tcp
      ```
-  3. On your phone/tablet, download and install ULTRON's public Root CA certificate (`certs/ca.crt` or `/api/auth/ca-cert`) once so camera & microphone APIs run in a trusted HTTPS context, then sign in with a **6-digit Pairing PIN** generated from the laptop dashboard Settings popover.
+  3. Open the laptop's LAN HTTPS address. LAN access uses the existing authenticated session; there is no pairing PIN. Install ULTRON's local Root CA certificate (`certs/ca.crt` or `/api/auth/ca-cert`) only if your phone needs it to trust the local certificate.
+
+## Render deployment preparation
+
+Cloud deployment is in preparation and has not been deployed. See [the Render deployment guide](docs/RENDER_DEPLOYMENT.md) for the current roadmap, required settings, data migration procedure, backups, rollback, and deployment checklist. The current Render Blueprint selects free resources for a no-cost preview; free PostgreSQL expires after 30 days, so it is not suitable for long-term study data without an approved plan change.
 
 ---
 

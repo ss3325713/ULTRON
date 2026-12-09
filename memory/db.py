@@ -19,6 +19,16 @@ from memory.db_backend import (
 DB_PATH = DATA_DIR / "ultron_memory.db"
 
 
+class ClosingSQLiteConnection(sqlite3.Connection):
+    """Close SQLite handles when their transaction context exits, like the PG adapter."""
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            return super().__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            self.close()
+
+
 class MemoryDB:
     def __init__(self, db_path=DB_PATH, database_url: Optional[str] = None):
         self.db_path = str(db_path)
@@ -42,6 +52,17 @@ class MemoryDB:
         if self._pg_pool is not None:
             self._pg_pool.close_all()
 
+    def health_check(self) -> bool:
+        """Perform a lightweight connection check without scanning stored user data."""
+        conn = self._get_connection()
+        try:
+            row = conn.execute("SELECT 1").fetchone()
+            return bool(row and row[0] == 1)
+        except Exception:
+            return False
+        finally:
+            conn.close()
+
     def _configure_wal_once(self):
         """Enables WAL journaling once during DB initialization (never repeatedly per connection)."""
         if self.is_postgres or self.db_path == ":memory:":
@@ -58,7 +79,7 @@ class MemoryDB:
     def _get_connection(self):
         if self.is_postgres and self._pg_pool is not None:
             return self._pg_pool.borrow()
-        conn = sqlite3.connect(self.db_path, timeout=5.0)
+        conn = sqlite3.connect(self.db_path, timeout=5.0, factory=ClosingSQLiteConnection)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA busy_timeout = 5000")
