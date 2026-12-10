@@ -110,6 +110,10 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
     let recommendations = [];
     let messages = [];
     let msgSeq = 0;
+    let activeSpeechMessageId = null;
+    let speechActive = false;
+    let speechPaused = false;
+    let speechRunId = 0;
 
     // Single-instance SpeechRecognition guard
     let recognition = null;
@@ -272,6 +276,14 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
                             <span class="badge-soft badge-amber mentor-msg-engine">${escapeHtml(msg.engine || 'Offline Brief')}</span>
                         </div>
                         <div class="mentor-msg-body">${formatMentorMessageHtml(msg.text)}</div>
+                        <div class="mentor-msg-actions mentor-speech-actions" aria-label="Response audio controls">
+                            <button type="button" class="btn-secondary btn-mini" data-mentor-speak="${escapeHtml(msg.id)}" aria-label="Speak this response">
+                                <i class="fa-solid fa-volume-high" aria-hidden="true"></i> Speak
+                            </button>
+                            <button type="button" class="btn-secondary btn-mini" data-mentor-pause="${escapeHtml(msg.id)}" aria-label="Pause response speech" disabled>
+                                <i class="fa-solid fa-pause" aria-hidden="true"></i> Pause
+                            </button>
+                        </div>
                     </article>
                 `;
             })
@@ -293,7 +305,105 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
             : '';
 
         chatThreadEl.innerHTML = bubblesHtml + loadingHtml;
+        syncSpeechControls();
         chatThreadEl.scrollTop = chatThreadEl.scrollHeight;
+    }
+
+    function syncSpeechControls() {
+        if (!chatThreadEl) return;
+        const speakButtons = chatThreadEl.querySelectorAll('[data-mentor-speak]');
+        const pauseButtons = chatThreadEl.querySelectorAll('[data-mentor-pause]');
+        speakButtons.forEach((button) => {
+            button.disabled = speechActive && button.dataset.mentorSpeak === activeSpeechMessageId;
+        });
+        pauseButtons.forEach((button) => {
+            const isActive = speechActive && button.dataset.mentorPause === activeSpeechMessageId;
+            button.disabled = !isActive;
+            button.innerHTML = speechPaused
+                ? '<i class="fa-solid fa-play" aria-hidden="true"></i> Resume'
+                : '<i class="fa-solid fa-pause" aria-hidden="true"></i> Pause';
+            button.setAttribute('aria-label', speechPaused ? 'Resume response speech' : 'Pause response speech');
+        });
+    }
+
+    function splitSpeechText(text, maxChars = 900) {
+        const chunks = [];
+        let rest = text.trim();
+        while (rest.length > maxChars) {
+            let splitAt = rest.lastIndexOf(' ', maxChars);
+            if (splitAt < Math.floor(maxChars * 0.55)) splitAt = maxChars;
+            chunks.push(rest.slice(0, splitAt).trim());
+            rest = rest.slice(splitAt).trim();
+        }
+        if (rest) chunks.push(rest);
+        return chunks;
+    }
+
+    function speakResponse(message) {
+        if (!message || typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+            setVoiceStatus('Speech playback is not supported in this browser.', true);
+            return;
+        }
+        const plain = stripTextForSpeech(message.text);
+        const chunks = splitSpeechText(plain);
+        if (!chunks.length) return;
+
+        const runId = ++speechRunId;
+        try {
+            window.speechSynthesis.cancel();
+            activeSpeechMessageId = message.id;
+            speechActive = true;
+            speechPaused = false;
+            setVoiceStatus('Speaking response...');
+            syncSpeechControls();
+            chunks.forEach((chunk, index) => {
+                const utterance = new SpeechSynthesisUtterance(chunk);
+                utterance.rate = 1.0;
+                if (index === chunks.length - 1) {
+                    utterance.onend = () => {
+                        if (runId !== speechRunId) return;
+                        activeSpeechMessageId = null;
+                        speechActive = false;
+                        speechPaused = false;
+                        setVoiceStatus('Response finished.');
+                        syncSpeechControls();
+                    };
+                    utterance.onerror = () => {
+                        if (runId !== speechRunId) return;
+                        activeSpeechMessageId = null;
+                        speechActive = false;
+                        speechPaused = false;
+                        setVoiceStatus('Could not play this response.', true);
+                        syncSpeechControls();
+                    };
+                }
+                window.speechSynthesis.speak(utterance);
+            });
+        } catch (err) {
+            activeSpeechMessageId = null;
+            speechActive = false;
+            speechPaused = false;
+            setVoiceStatus('Could not start speech playback.', true);
+            syncSpeechControls();
+        }
+    }
+
+    function toggleResponseSpeechPause() {
+        if (!speechActive || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+        try {
+            if (speechPaused) {
+                window.speechSynthesis.resume();
+                speechPaused = false;
+                setVoiceStatus('Speaking response...');
+            } else {
+                window.speechSynthesis.pause();
+                speechPaused = true;
+                setVoiceStatus('Speech paused.');
+            }
+            syncSpeechControls();
+        } catch (err) {
+            setVoiceStatus('Could not change speech playback.', true);
+        }
     }
 
     function speakTextIfEnabled(rawText, res) {
@@ -639,6 +749,17 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
 
     if (chatThreadEl) {
         chatThreadEl.addEventListener('click', (ev) => {
+            const speakBtn = ev.target && ev.target.closest ? ev.target.closest('[data-mentor-speak]') : null;
+            if (speakBtn) {
+                const message = messages.find((m) => m.id === speakBtn.dataset.mentorSpeak && m.role === 'mentor');
+                if (message) speakResponse(message);
+                return;
+            }
+            const pauseBtn = ev.target && ev.target.closest ? ev.target.closest('[data-mentor-pause]') : null;
+            if (pauseBtn && !pauseBtn.disabled && pauseBtn.dataset.mentorPause === activeSpeechMessageId) {
+                toggleResponseSpeechPause();
+                return;
+            }
             const retryBtn = ev.target && ev.target.closest ? ev.target.closest('[data-mentor-retry]') : null;
             if (!retryBtn || isAsking) return;
             const msgId = retryBtn.dataset.mentorRetry;
@@ -655,6 +776,10 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
         if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
             try { window.speechSynthesis.cancel(); } catch (e) {}
         }
+        speechRunId += 1;
+        activeSpeechMessageId = null;
+        speechActive = false;
+        speechPaused = false;
     };
     window.addEventListener('pagehide', onPageExit);
     window.addEventListener('beforeunload', onPageExit);
