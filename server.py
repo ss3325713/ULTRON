@@ -64,6 +64,7 @@ from study.backgrounds import BackgroundManager
 from study.gamification import GamificationService
 from study.mentor import StudyMentorService
 from study.router import create_study_router
+from study.conversations import ConversationStore, create_conversation_router
 
 logger = logging.getLogger("ultron.server")
 
@@ -83,6 +84,7 @@ study_mentor = StudyMentorService(
     gamification=study_gamification,
     speaker=speaker,
 )
+conversation_store = ConversationStore(db)
 brain.scheduler.set_dependencies(brain.executor, speaker)
 brain.mode_manager.set_dependencies(speaker=speaker)
 brain.set_vision_detector(vision)
@@ -1059,6 +1061,7 @@ app.include_router(
         mentor=study_mentor,
     )
 )
+app.include_router(create_conversation_router(require_auth_dep=require_auth, store=conversation_store))
 
 
 @app.websocket("/ws")

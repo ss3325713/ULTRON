@@ -160,6 +160,7 @@ class CloudPhase2PostgresTests(unittest.TestCase):
         from memory.db import MemoryDB
         from memory.db_backend import DBIntegrityError
         from study.backgrounds import BackgroundManager
+        from study.conversations import ConversationStore
         from study.gamification import GamificationService
         from study.mentor import StudyMentorService
         from study.repository import StudyRepository, local_day_key
@@ -175,13 +176,23 @@ class CloudPhase2PostgresTests(unittest.TestCase):
                     health = repo.apply_migrations()
                     self.assertTrue(health["ok"])
                     self.assertEqual(health["dialect"], "postgresql")
-                    self.assertEqual(health["user_version"], 2)
+                    self.assertEqual(health["user_version"], 3)
 
                     # MemoryDB core methods
                     db.add_chat("user", "Hello Postgres?", "curious", {"src": "test"})
                     chats = db.get_recent_chat(limit=5)
                     self.assertEqual(len(chats), 1)
                     self.assertEqual(chats[0]["message"], "Hello Postgres?")
+
+                    conversations = ConversationStore(db)
+                    conversation = conversations.create("study", "Postgres persistence")
+                    turn = conversations.begin_turn(conversation["id"], "Retain this turn", "pg-turn-1")
+                    self.assertEqual([m["seq"] for m in turn["messages"]], [1, 2])
+                    self.assertEqual(conversations.list("study", False, 10)[0]["id"], conversation["id"])
+                    saved = conversations.update_assistant(
+                        conversation["id"], turn["messages"][1]["id"], "Saved response", "completed"
+                    )
+                    self.assertEqual(saved["status"], "completed")
 
                     db.register_tool("unit_calc", "test tool", "/tmp/calc.py")
                     db.register_tool("unit_calc", "updated tool", "/tmp/calc2.py")

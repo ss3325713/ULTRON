@@ -31,7 +31,7 @@ from memory.db_backend import (
     is_postgres_conn,
 )
 
-STUDY_SCHEMA_VERSION = 2
+STUDY_SCHEMA_VERSION = 3
 
 DEFAULT_STUDY_PREFS: Dict[str, Any] = {
     "active_background_id": "builtin_library_lamp",
@@ -353,6 +353,42 @@ class StudyRepository:
                     active_participants_json TEXT NOT NULL DEFAULT '[]',
                     updated_at REAL NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    surface TEXT NOT NULL CHECK (surface IN ('main', 'study')),
+                    title TEXT NOT NULL DEFAULT 'New conversation',
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    archived INTEGER NOT NULL DEFAULT 0,
+                    deleted_at REAL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    last_message_at REAL NOT NULL,
+                    last_seq INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE IF NOT EXISTS conversation_messages (
+                    id TEXT PRIMARY KEY,
+                    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                    turn_id TEXT NOT NULL,
+                    seq INTEGER NOT NULL,
+                    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+                    content TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL CHECK (status IN ('saved', 'generating', 'completed', 'interrupted', 'failed')),
+                    idempotency_key TEXT,
+                    metadata_json TEXT NOT NULL DEFAULT '{}',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    UNIQUE (conversation_id, seq),
+                    UNIQUE (conversation_id, turn_id, role),
+                    UNIQUE (conversation_id, idempotency_key)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_conversations_owner_surface_updated
+                    ON conversations(owner_key, surface, deleted_at, archived, updated_at DESC, id DESC);
+                CREATE INDEX IF NOT EXISTS idx_conversation_messages_page
+                    ON conversation_messages(conversation_id, seq DESC);
                 """
             # 1. Parent catalog tables first (so foreign keys resolve cleanly)
             conn.executescript(ddl_sqlite_to_postgres(ddl_parent) if pg else ddl_parent)
