@@ -60,7 +60,7 @@ Development migrations and tests run only against temporary/local databases. Do 
 
 Added a new additive conversation schema and authenticated API for separate `main` and `study` surfaces. New turns persist the user message and a generating assistant placeholder in one short transaction. Each turn has server-assigned sequence numbers and a client idempotency key. Assistant messages can transition from generating to completed/interrupted/failed and retry from failed/interrupted. History is paginated; lists support surface filtering, pinned ordering, archive filtering, and title/message search. Delete is soft and reversible. Ownership is a fixed server-side single-user key and is never accepted from a request. Legacy `chat_history` is untouched.
 
-The Main and Study UI are not connected to this API yet; that is Phase 7.2. IndexedDB offline queue, WebSocket invalidation/recovery, memory, academic hierarchy, assessments, documents, planner automation, and dashboard work remain future phases.
+Phase 7.2 connects Main and Study to the persistent API and adds conversation navigation, paginated history, offline drafts/outbox, generation recovery, and WebSocket invalidation. Memory, academic hierarchy, assessments, documents, planner automation, and the unified dashboard remain future phases.
 
 ### Phase 7.1 test evidence
 
@@ -70,3 +70,11 @@ The Main and Study UI are not connected to this API yet; that is Phase 7.2. Inde
 - `python -m unittest -v tests.test_cloud_phase2_postgres.CloudPhase2PostgresTests.test_sql_translator_and_ddl_helpers`: **1 passed**.
 - `python -m unittest tests.test_cloud_phase1_config_auth`: **3 passed, 3 errored** because the sandbox denied local socket creation in subprocess-server cases. Those cases were blocked by the environment; they were not counted as passing.
 - No production database query or migration was run. No browser UI integration test was run for the new conversation API.
+
+## Phase 7.2 implementation notes
+
+Main ULTRON and Study Mentor now create and continue durable conversation threads. The server confirms each new turn before AI generation. Main chat progressively saves long responses; Study Mentor saves completed responses before returning. Both UIs load recent message pages and expose earlier-page loading. Interrupted or stale generations can be resumed with the same message IDs. IndexedDB stores unsent drafts and turns, and ordered retries reuse idempotency keys. WebSockets signal that a conversation changed, while authenticated REST reads retrieve its content. The logout action warns when local drafts or queued turns remain.
+
+The authenticated identity remains the existing single-user session, and the browser cannot provide a data owner. Conversation content is not broadcast over WebSockets. Offline queue content stays on the current browser until the server acknowledges it. The queued AI generation itself still requires a working backend connection.
+
+Phase 7.2 validation: inline HTML scripts and JavaScript modules passed syntax checks; Phase 7 conversation tests, existing Study database regression tests, PostgreSQL SQL helper and isolated PostgreSQL conversation integration passed. The older Phase 6 local app/browser test stalled during setup and was stopped, so it remains unverified. No production migration, deployment, or local browser verification was performed.

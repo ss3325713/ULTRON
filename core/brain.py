@@ -6,6 +6,8 @@ Maintains emotional resonance, study guidance, and proactive intervention prompt
 
 import re
 import time
+import threading
+from contextlib import contextmanager
 import httpx
 from typing import Dict, Any, List, Optional
 from google import genai
@@ -60,6 +62,7 @@ class UltronBrain:
         self.resources = StudyResourceFetcher()
         self.study_engine = StudyEngine(self.db, self.resources)
         self.math_solver = SymPyMathSolver()
+        self._history_local = threading.local()
         self.vision_detector = None
         self.api_key = GEMINI_API_KEY
         self.model = GEMINI_MODEL
@@ -114,6 +117,7 @@ class UltronBrain:
         user_message: str,
         vision_state: Optional[Dict[str, Any]] = None,
         activity_state: Optional[Dict[str, Any]] = None,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
     ):
         """Yields streaming events: {'type': 'token', 'text': ..., 'first_token_ms': ...} and {'type': 'done', 'result': ...}."""
         t0 = time.perf_counter()
@@ -125,7 +129,9 @@ class UltronBrain:
             return
 
         active_window = (activity_state or {}).get("window_title", "")
-        context_prompt = self._build_conversational_prompt(user_message, vision_state, activity_state)
+        context_prompt = self._build_conversational_prompt(
+            user_message, vision_state, activity_state, conversation_history=conversation_history
+        )
         chunks: List[str] = []
         first_token_ms = None
         for tok in self._stream_gemini_or_ollama(context_prompt):
@@ -917,9 +923,13 @@ class UltronBrain:
         user_message: str,
         vision_state: Optional[Dict[str, Any]] = None,
         activity_state: Optional[Dict[str, Any]] = None,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
     ) -> str:
         """Builds full context prompt for conversational & study LLM turns."""
-        recent_chats = self.db.get_recent_chat(limit=6)
+        recent_chats = self.db.get_recent_chat(limit=6) if conversation_history is None else []
+        selected_history = conversation_history if conversation_history is not None else [
+            {"role": c["role"], "content": c["message"]} for c in recent_chats
+        ]
         learner_ctx = self.learner.get_learner_context_for_prompt()
         mode_state = self.mode_manager.get_state()
 
@@ -950,8 +960,11 @@ class UltronBrain:
             f"=== REAL-TIME SENSORY & MODE STATUS ===\n{chr(10).join(sensory_info)}\n\n"
             f"=== RECENT CHAT HISTORY ===\n"
         )
-        for c in recent_chats:
-            context_prompt += f"{c['role'].upper()}: {c['message']}\n"
+        for item in selected_history[-12:]:
+            role = str(item.get("role") or "user").upper()
+            content = str(item.get("content") or "").strip()
+            if role in ("USER", "ASSISTANT") and content:
+                context_prompt += f"{role}: {content}\n"
         context_prompt += f"USER: {user_message}\nULTRON:"
         return context_prompt
 
@@ -1024,8 +1037,20 @@ class UltronBrain:
         return self._call_gemini(prompt) or self._call_ollama(prompt)
 
     def _record_interaction(self, user_msg: str, ultron_reply: str):
+        if getattr(self._history_local, "suppress_legacy", False):
+            return
         self.db.add_chat("user", user_msg)
         self.db.add_chat("ultron", ultron_reply)
+
+    @contextmanager
+    def suppress_legacy_history(self):
+        """Avoid writing new threaded turns into the legacy unthreaded chat table."""
+        previous = getattr(self._history_local, "suppress_legacy", False)
+        self._history_local.suppress_legacy = True
+        try:
+            yield
+        finally:
+            self._history_local.suppress_legacy = previous
 
     def register_proactive_speech(self, topic: str, text: str, reason: str):
         """Records an autonomous proactive speech event for learning and feedback tracking."""

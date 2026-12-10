@@ -189,10 +189,17 @@ class CloudPhase2PostgresTests(unittest.TestCase):
                     turn = conversations.begin_turn(conversation["id"], "Retain this turn", "pg-turn-1")
                     self.assertEqual([m["seq"] for m in turn["messages"]], [1, 2])
                     self.assertEqual(conversations.list("study", False, 10)[0]["id"], conversation["id"])
+                    self.assertTrue(conversations.claim_generation(conversation["id"], turn["messages"][1]["id"]))
                     saved = conversations.update_assistant(
                         conversation["id"], turn["messages"][1]["id"], "Saved response", "completed"
                     )
                     self.assertEqual(saved["status"], "completed")
+                    next_turn = conversations.begin_turn(conversation["id"], "Continue that topic", "pg-turn-2")
+                    self.assertEqual(
+                        conversations.context_before(conversation["id"], next_turn["messages"][0]["seq"]),
+                        [{"role": "user", "content": "Retain this turn"},
+                         {"role": "assistant", "content": "Saved response"}],
+                    )
 
                     db.register_tool("unit_calc", "test tool", "/tmp/calc.py")
                     db.register_tool("unit_calc", "updated tool", "/tmp/calc2.py")

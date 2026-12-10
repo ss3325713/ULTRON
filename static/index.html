@@ -337,12 +337,28 @@
                         <span id="audio-indicator" class="hidden text-cyan-300 items-center gap-1.5 font-medium">
                             <i class="fa-solid fa-volume-high animate-bounce"></i> Speaking...
                         </span>
-                        <button type="button" onclick="clearChat()" aria-label="Clear chat history" class="hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded transition" title="Clear Chat"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
+                        <button type="button" onclick="clearChat()" aria-label="Start a new conversation" class="hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded transition" title="New Conversation"><i class="fa-solid fa-plus" aria-hidden="true"></i></button>
                     </div>
                 </div>
 
                 <!-- Messages Stream -->
-                <div id="messages-container" class="flex-1 p-4 md:p-5 overflow-y-auto space-y-3.5 text-sm">
+                <div class="flex flex-1 min-h-0 flex-col md:flex-row">
+                    <aside class="w-full md:w-52 shrink-0 border-b md:border-b-0 md:border-r border-white/10 bg-slate-950/25 p-2 flex flex-col gap-2 max-h-36 md:max-h-none">
+                        <div class="flex gap-1.5">
+                            <button type="button" onclick="clearChat()" class="flex-1 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-300/25 px-2 py-1.5 text-[11px] font-semibold text-cyan-100" aria-label="Create new conversation">
+                                <i class="fa-solid fa-plus mr-1" aria-hidden="true"></i>New
+                            </button>
+                            <button type="button" id="main-pin-conversation" class="rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 px-2 text-slate-300" aria-label="Pin or unpin current conversation" title="Pin conversation">
+                                <i class="fa-solid fa-thumbtack" aria-hidden="true"></i>
+                            </button>
+                        </div>
+                        <label class="sr-only" for="main-conversation-search">Search conversations</label>
+                        <input id="main-conversation-search" type="search" placeholder="Search conversations" class="w-full rounded-lg bg-slate-950/70 border border-white/10 px-2 py-1.5 text-[11px] text-slate-100 placeholder-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400">
+                        <div id="main-conversation-list" class="flex md:flex-col gap-1 overflow-x-auto md:overflow-y-auto md:overflow-x-hidden min-h-0" role="list" aria-label="Conversation history"></div>
+                        <div id="main-conversation-status" class="text-[10px] text-slate-400 min-h-4" aria-live="polite"></div>
+                        <button id="main-load-older" type="button" class="hidden text-left text-[10px] text-cyan-200 hover:text-white" aria-label="Load earlier messages">Load earlier messages</button>
+                    </aside>
+                    <div id="messages-container" class="flex-1 min-h-0 p-4 md:p-5 overflow-y-auto space-y-3.5 text-sm">
                     <div class="flex items-start gap-3">
                         <div class="w-8 h-8 rounded-xl bg-blue-500/25 border border-blue-400/35 flex items-center justify-center text-cyan-300 text-xs font-bold shrink-0 mt-0.5">
                             U
@@ -350,6 +366,7 @@
                         <div class="bg-slate-900/55 border border-white/15 rounded-2xl rounded-tl-sm px-4 py-2.5 text-slate-100 max-w-[85%] shadow-sm leading-relaxed">
                             Hey Sumit! Ready whenever you are—tap the glowing orb or <strong>Live Call</strong> to talk hands-free, say <strong>"Start study mode on Physics"</strong>, or ask any math numerical step-by-step.
                         </div>
+                    </div>
                     </div>
                 </div>
 
@@ -731,6 +748,11 @@
                 } else if (data.type === 'action_execution') {
                     renderVisualAction(data.action);
                     if (data.action && data.action.mode_state) applyModeAndTimers(data.action.mode_state);
+                } else if (data.type === 'conversation_changed' && data.surface === 'main') {
+                    refreshMainConversationList(document.getElementById('main-conversation-search')?.value || '').catch(() => {});
+                    if (data.conversation_id === activeMainConversationId && !activeChatAbortController) {
+                        loadMainConversation(data.conversation_id).catch(() => {});
+                    }
                 }
             };
         }
@@ -1018,6 +1040,221 @@
         }
 
         let activeChatAbortController = null;
+        let mainConversationClient = null;
+        let mainConversationModule = null;
+        let activeMainConversationId = null;
+        let mainConversationItems = [];
+        let mainUnsentCount = 0;
+        let activeMainMessages = [];
+        let activeMainHasMore = false;
+        let activeMainBeforeSeq = null;
+        const mainConversationReady = import('/static/js/conversation_client.js').then((mod) => {
+            mainConversationClient = new mod.ConversationClient('main');
+            mainConversationModule = mod;
+            return mainConversationClient;
+        });
+
+        function setMainConversationStatus(text, isError = false) {
+            const el = document.getElementById('main-conversation-status');
+            if (!el) return;
+            el.textContent = text || '';
+            el.classList.toggle('text-rose-300', Boolean(isError && text));
+        }
+
+        async function refreshMainConversationList(query = '') {
+            const client = await mainConversationReady;
+            const data = await client.list({q: query, limit: 50});
+            mainConversationItems = data.conversations || [];
+            const list = document.getElementById('main-conversation-list');
+            if (!list) return;
+            list.innerHTML = mainConversationItems.map((item) => `
+                <div class="flex md:items-center gap-1 min-w-max md:min-w-0 rounded-lg ${item.id === activeMainConversationId ? 'bg-cyan-500/15 border border-cyan-300/25' : 'border border-transparent hover:bg-white/5'}" role="listitem">
+                    ${item.pinned ? '<i class="fa-solid fa-thumbtack text-[9px] text-cyan-300 self-center ml-1" aria-label="Pinned"></i>' : ''}
+                    <button type="button" data-main-conversation-open="${escapeHtml(item.id)}" class="text-left truncate px-2 py-1.5 text-[10px] text-slate-200 w-32 md:w-full" aria-label="Open ${escapeHtml(item.title)}">${escapeHtml(item.title)}</button>
+                    <button type="button" data-main-conversation-rename="${escapeHtml(item.id)}" class="px-1 text-slate-400 hover:text-white" aria-label="Rename conversation" title="Rename"><i class="fa-solid fa-pen text-[9px]" aria-hidden="true"></i></button>
+                    <button type="button" data-main-conversation-archive="${escapeHtml(item.id)}" class="px-1 text-slate-400 hover:text-white" aria-label="Archive conversation" title="Archive"><i class="fa-solid fa-box-archive text-[9px]" aria-hidden="true"></i></button>
+                    <button type="button" data-main-conversation-delete="${escapeHtml(item.id)}" class="px-1 text-slate-400 hover:text-rose-300" aria-label="Move conversation to trash" title="Move to trash"><i class="fa-solid fa-trash-can text-[9px]" aria-hidden="true"></i></button>
+                </div>
+            `).join('') || '<span class="text-[10px] text-slate-400 px-2 py-1">No saved conversations</span>';
+        }
+
+        async function loadMainConversation(conversationId) {
+            if (!conversationId || conversationId.startsWith('local-')) return;
+            const client = await mainConversationReady;
+            activeMainConversationId = conversationId;
+            setMainConversationStatus('Loading saved conversation…');
+            const result = await client.messages(conversationId, {limit: 50});
+            activeMainMessages = result.messages || [];
+            activeMainHasMore = Boolean(result.has_more);
+            activeMainBeforeSeq = result.before_seq;
+            const container = document.getElementById('messages-container');
+            container.innerHTML = '';
+            renderMainConversationMessages(activeMainMessages);
+            const olderButton = document.getElementById('main-load-older');
+            if (olderButton) olderButton.classList.toggle('hidden', !activeMainHasMore);
+            await refreshMainConversationList(document.getElementById('main-conversation-search')?.value || '');
+            setMainConversationStatus(result.has_more ? 'Showing the latest 50 messages.' : 'Saved on this ULTRON account.');
+            if (!result.messages.length) appendMessage('ultron', 'A fresh conversation. What would you like to work on?');
+        }
+
+        function renderMainConversationMessages(rows) {
+            const container = document.getElementById('messages-container');
+            if (!container) return;
+            container.innerHTML = '';
+            const usersByTurn = new Map();
+            (rows || []).forEach((msg) => {
+                if (msg.role === 'user') {
+                    usersByTurn.set(msg.turn_id, msg);
+                    appendMessage('user', msg.content);
+                } else if (msg.status === 'completed') {
+                    appendMessage('ultron', msg.content);
+                } else {
+                    const user = usersByTurn.get(msg.turn_id);
+                    const row = document.createElement('div');
+                    row.className = 'flex items-start gap-3';
+                    row.innerHTML = `<div class="w-8 h-8 rounded-xl bg-blue-500/25 border border-blue-400/35 flex items-center justify-center text-cyan-300 text-xs font-bold shrink-0 mt-0.5">U</div><div class="border border-amber-300/30 bg-amber-950/20 rounded-2xl px-3 py-2 text-xs text-amber-100">${escapeHtml(msg.content || (msg.status === 'generating' ? 'ULTRON is still preparing this response.' : 'This response was interrupted.'))}<div class="mt-2"><button type="button" class="text-cyan-200 underline" data-main-resume="${escapeHtml(msg.id)}" data-main-user="${escapeHtml(user ? user.id : '')}">Resume response</button></div></div>`;
+                    if (msg.status === 'generating') row.querySelector('button').disabled = true;
+                    container.appendChild(row);
+                }
+            });
+        }
+
+        async function loadOlderMainMessages() {
+            if (!activeMainConversationId || !activeMainHasMore || !activeMainBeforeSeq) return;
+            const client = await mainConversationReady;
+            const container = document.getElementById('messages-container');
+            const oldHeight = container.scrollHeight;
+            const oldTop = container.scrollTop;
+            const page = await client.messages(activeMainConversationId, {limit: 50, beforeSeq: activeMainBeforeSeq});
+            activeMainMessages = [...(page.messages || []), ...activeMainMessages];
+            activeMainHasMore = Boolean(page.has_more);
+            activeMainBeforeSeq = page.before_seq;
+            renderMainConversationMessages(activeMainMessages);
+            container.scrollTop = container.scrollHeight - oldHeight + oldTop;
+            const olderButton = document.getElementById('main-load-older');
+            if (olderButton) olderButton.classList.toggle('hidden', !activeMainHasMore);
+        }
+
+        async function createMainConversation() {
+            const client = await mainConversationReady;
+            activeMainConversationId = null;
+            activeMainMessages = [];
+            activeMainHasMore = false;
+            activeMainBeforeSeq = null;
+            const olderButton = document.getElementById('main-load-older');
+            if (olderButton) olderButton.classList.add('hidden');
+            const container = document.getElementById('messages-container');
+            if (container) container.innerHTML = '';
+            appendMessage('ultron', 'A fresh conversation. What would you like to work on?');
+            if (navigator.onLine !== false) {
+                const created = await client.create();
+                activeMainConversationId = created.id;
+                await refreshMainConversationList(document.getElementById('main-conversation-search')?.value || '');
+                const draft = await client.loadDraft(activeMainConversationId);
+                const input = document.getElementById('user-input');
+                if (draft && input && !input.value) input.value = draft.content;
+            } else {
+                setMainConversationStatus('Offline. New messages will sync when connected.');
+            }
+        }
+
+        async function initializeMainConversations() {
+            const client = await mainConversationReady;
+            await refreshMainConversationList();
+            const pending = await client.pendingTurns();
+            mainUnsentCount = await client.pendingCount();
+            if (pending.length) {
+                activeMainConversationId = pending[0].conversationId;
+                const messages = document.getElementById('messages-container');
+                messages.innerHTML = '';
+                pending.filter((row) => row.conversationId === activeMainConversationId).forEach((row) => {
+                    appendMessage('user', row.content);
+                });
+                setMainConversationStatus(`${pending.length} message${pending.length === 1 ? '' : 's'} queued on this device.`);
+            } else if (mainConversationItems.length) {
+                await loadMainConversation(mainConversationItems[0].id);
+            } else {
+                await createMainConversation();
+            }
+            if (activeMainConversationId && !activeMainConversationId.startsWith('local-')) {
+                const draft = await client.loadDraft(activeMainConversationId);
+                const input = document.getElementById('user-input');
+                if (draft && input && !input.value) input.value = draft.content;
+            }
+            if (navigator.onLine !== false) await flushMainOutbox();
+        }
+
+        async function flushMainOutbox() {
+            const client = await mainConversationReady;
+            await client.flushPending({
+                onStatus: (_row, status, err) => setMainConversationStatus(
+                    status === 'syncing' ? 'Syncing queued messages…' : status === 'auth_required'
+                        ? 'Sign in again to sync queued messages.' : (err ? err.message : '')
+                ),
+                onSaved: async (row, turn) => {
+                    activeMainConversationId = row.conversationId;
+                    const user = turn.messages.find((msg) => msg.role === 'user');
+                    const assistant = turn.messages.find((msg) => msg.role === 'assistant');
+                    if (!user || !assistant || assistant.status === 'completed' || assistant.status === 'generating') {
+                        await loadMainConversation(row.conversationId);
+                        return;
+                    }
+                    await runMainAssistantTurn(row.content, row.conversationId, user.id, assistant.id);
+                },
+            });
+            mainUnsentCount = await client.pendingCount();
+        }
+
+        async function runMainAssistantTurn(message, conversationId, userMessageId, assistantMessageId) {
+            const resp = await fetch('/api/chat/stream', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                signal: activeChatAbortController && activeChatAbortController.signal,
+                body: JSON.stringify({message, conversation_id: conversationId, user_message_id: userMessageId, assistant_message_id: assistantMessageId}),
+            });
+            if (resp.status === 401) { window.location.reload(); return; }
+            if (!resp.ok || !resp.body) {
+                const data = await resp.json().catch(() => ({}));
+                if (resp.status === 409) {
+                    await loadMainConversation(conversationId);
+                    setMainConversationStatus(data.detail || 'Response is already running.');
+                    return;
+                }
+                throw new Error(data.detail || 'Could not generate the response. Your message is saved.');
+            }
+            const streamRow = createStreamingUltronBubble();
+            const reader = resp.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            let accum = '';
+            let finalDone = null;
+            while (true) {
+                const {value, done} = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, {stream: true});
+                const lines = buffer.split('\n');
+                buffer = lines.pop() || '';
+                for (const line of lines) {
+                    if (!line.trim()) continue;
+                    let ev; try { ev = JSON.parse(line); } catch (e) { continue; }
+                    if (ev.type === 'delta') { accum += ev.text || ''; updateStreamingBubble(streamRow, accum, false); }
+                    else if (ev.type === 'done') finalDone = ev;
+                }
+            }
+            if (finalDone) {
+                updateStreamingBubble(streamRow, finalDone.reply || accum, true);
+                if (finalDone.reply) recordUltronUtterance(finalDone.reply);
+                updateOrbBubble(finalDone.reply || accum);
+                if (finalDone.mode_state) applyModeAndTimers(finalDone.mode_state);
+                if (finalDone.action) renderVisualAction(finalDone.action);
+                recoverPostResponseState(finalDone.utterance_id || 0);
+                setMainConversationStatus('Message saved');
+                await refreshMainConversationList(document.getElementById('main-conversation-search')?.value || '');
+            } else {
+                await loadMainConversation(conversationId);
+                setMainConversationStatus('The response stopped. You can resume it from history.', true);
+            }
+        }
 
         function createStreamingUltronBubble() {
             const container = document.getElementById('messages-container');
@@ -1069,6 +1306,66 @@
             activeChatAbortController = new AbortController();
             const reqSentAt = performance.now();
 
+            let savedTurn = null;
+            let turnKey = null;
+            if (!imgData) {
+                const client = await mainConversationReady;
+                turnKey = mainConversationModule.newIdempotencyKey();
+                const turnMetadata = {surface: 'main'};
+                try {
+                    if (navigator.onLine === false) throw new mainConversationModule.ConversationApiError('Offline', 0);
+                    if (activeMainConversationId && activeMainConversationId.startsWith('local-')) {
+                        await flushMainOutbox();
+                        if (activeMainConversationId.startsWith('local-')) activeMainConversationId = null;
+                    }
+                    if (!activeMainConversationId) {
+                        const created = await client.create(text.slice(0, 80) || 'New conversation');
+                        activeMainConversationId = created.id;
+                    }
+                    savedTurn = await client.beginTurn(activeMainConversationId, text, turnKey, turnMetadata);
+                    const assistant = savedTurn.messages.find((msg) => msg.role === 'assistant');
+                    if (savedTurn.duplicate && assistant && assistant.status === 'completed') {
+                        input.value = '';
+                        await loadMainConversation(activeMainConversationId);
+                        return;
+                    }
+                    if (savedTurn.duplicate && assistant && assistant.status === 'generating') {
+                        input.value = '';
+                        await loadMainConversation(activeMainConversationId);
+                        setMainConversationStatus('This response is already running in another tab.');
+                        return;
+                    }
+                } catch (err) {
+                    if (!err.status || err.status === 0 || navigator.onLine === false) {
+                        try {
+                            const queued = await client.queueTurn({
+                                conversationId: activeMainConversationId, content: text,
+                                metadata: turnMetadata, idempotencyKey: turnKey,
+                            });
+                            activeMainConversationId = queued.conversationId;
+                            appendMessage('user', text);
+                            input.value = '';
+                            clearPendingImage();
+                            mainUnsentCount = await client.pendingCount();
+                            setMainConversationStatus('Message saved on this device. It will sync when online.');
+                            recoverPostResponseState(0);
+                            return;
+                        } catch (queueError) {
+                            setMainConversationStatus(queueError.message || 'Offline message storage is unavailable.', true);
+                            appendMessage('ultron', queueError.message || 'This browser could not safely save the offline message.');
+                            recoverPostResponseState(0);
+                            return;
+                        }
+                    }
+                    setMainConversationStatus(err.message || 'Could not save your message.', true);
+                    appendMessage('ultron', err.message || 'Could not save your message.');
+                    recoverPostResponseState(0);
+                    return;
+                }
+                await client.saveDraft(activeMainConversationId, '');
+                mainUnsentCount = await client.pendingCount();
+            }
+
             appendMessage('user', text || 'Analyze this image for me.', false, imgData);
             input.value = '';
             clearPendingImage();
@@ -1106,11 +1403,22 @@
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     signal: activeChatAbortController.signal,
-                    body: JSON.stringify({message: text})
+                    body: JSON.stringify(savedTurn ? {
+                        message: text,
+                        conversation_id: activeMainConversationId,
+                        user_message_id: savedTurn.messages.find((msg) => msg.role === 'user').id,
+                        assistant_message_id: savedTurn.messages.find((msg) => msg.role === 'assistant').id,
+                    } : {message: text})
                 });
                 if (resp.status === 401) { window.location.reload(); return; }
                 if (!resp.ok || !resp.body) {
                     const errData = await resp.json().catch(() => ({}));
+                    if (resp.status === 409 && savedTurn) {
+                        await loadMainConversation(activeMainConversationId);
+                        setMainConversationStatus(errData.detail || 'This response is already active.');
+                        recoverPostResponseState(0);
+                        return;
+                    }
                     appendMessage('ultron', errData.error || errData.detail || 'Connection hiccup, Sumit.');
                     recoverPostResponseState(0);
                     return;
@@ -1169,11 +1477,17 @@
                         renderVoiceDiagnostics();
                     }
                     recoverPostResponseState(finalDone.utterance_id || 0);
+                    await refreshMainConversationList(document.getElementById('main-conversation-search')?.value || '');
+                    setMainConversationStatus('Message saved');
                 } else {
                     recoverPostResponseState(0);
                 }
             } catch (err) {
                 if (err && err.name === 'AbortError') return;
+                if (savedTurn) {
+                    await loadMainConversation(activeMainConversationId).catch(() => {});
+                    setMainConversationStatus('Your message is saved. The response can be resumed from history.', true);
+                }
                 appendMessage('ultron', "Connection hiccup, Sumit. Still right here.");
                 recoverPostResponseState(0);
             }
@@ -2120,7 +2434,7 @@
         }
 
         function clearChat() {
-            document.getElementById('messages-container').innerHTML = '';
+            createMainConversation().catch((err) => setMainConversationStatus(err.message || 'Could not start a new conversation.', true));
         }
 
         window.addEventListener('beforeunload', () => {
@@ -2142,6 +2456,85 @@
             updateLiveClockAndGreeting();
             setInterval(updateLiveClockAndGreeting, 15000);
             connectWebSocket();
+            initializeMainConversations().catch((err) => setMainConversationStatus(err.message || 'Conversation history could not be loaded.', true));
+
+            const conversationList = document.getElementById('main-conversation-list');
+            if (conversationList) conversationList.addEventListener('click', async (ev) => {
+                const open = ev.target.closest('[data-main-conversation-open]');
+                const rename = ev.target.closest('[data-main-conversation-rename]');
+                const archive = ev.target.closest('[data-main-conversation-archive]');
+                const remove = ev.target.closest('[data-main-conversation-delete]');
+                try {
+                    if (open) await loadMainConversation(open.dataset.mainConversationOpen);
+                    else if (rename) {
+                        const item = mainConversationItems.find((x) => x.id === rename.dataset.mainConversationRename);
+                        const title = window.prompt('Rename conversation', item ? item.title : '');
+                        if (title && item) {
+                            await mainConversationClient.update(item.id, {title});
+                            await refreshMainConversationList(document.getElementById('main-conversation-search').value);
+                        }
+                    } else if (archive) {
+                        const id = archive.dataset.mainConversationArchive;
+                        await mainConversationClient.update(id, {archived: true});
+                        if (activeMainConversationId === id) await createMainConversation();
+                        await refreshMainConversationList(document.getElementById('main-conversation-search').value);
+                    } else if (remove) {
+                        const id = remove.dataset.mainConversationDelete;
+                        await mainConversationClient.remove(id);
+                        if (activeMainConversationId === id) await createMainConversation();
+                        await refreshMainConversationList(document.getElementById('main-conversation-search').value);
+                        setMainConversationStatus('Conversation moved to recoverable trash.');
+                    }
+                } catch (err) { setMainConversationStatus(err.message || 'Conversation update failed.', true); }
+            });
+            const loadOlderBtn = document.getElementById('main-load-older');
+            if (loadOlderBtn) loadOlderBtn.addEventListener('click', () => {
+                loadOlderMainMessages().catch((err) => setMainConversationStatus(err.message || 'Earlier messages could not be loaded.', true));
+            });
+
+            const pinConversationBtn = document.getElementById('main-pin-conversation');
+            if (pinConversationBtn) pinConversationBtn.addEventListener('click', async () => {
+                const item = mainConversationItems.find((x) => x.id === activeMainConversationId);
+                if (!item) return;
+                try {
+                    await mainConversationClient.update(item.id, {pinned: !item.pinned});
+                    await refreshMainConversationList(document.getElementById('main-conversation-search').value);
+                    setMainConversationStatus(item.pinned ? 'Conversation unpinned.' : 'Conversation pinned.');
+                } catch (err) { setMainConversationStatus(err.message, true); }
+            });
+            const conversationSearch = document.getElementById('main-conversation-search');
+            if (conversationSearch) {
+                let searchTimer = null;
+                conversationSearch.addEventListener('input', () => {
+                    clearTimeout(searchTimer);
+                    searchTimer = setTimeout(() => refreshMainConversationList(conversationSearch.value.trim()), 250);
+                });
+            }
+            const userInput = document.getElementById('user-input');
+            if (userInput) userInput.addEventListener('input', async () => {
+                try {
+                    await mainConversationClient.saveDraft(activeMainConversationId, userInput.value);
+                    mainUnsentCount = await mainConversationClient.pendingCount();
+                } catch (err) { setMainConversationStatus('Could not save this offline draft.', true); }
+            });
+            const messagesContainer = document.getElementById('messages-container');
+            if (messagesContainer) messagesContainer.addEventListener('click', async (ev) => {
+                const resume = ev.target.closest('[data-main-resume]');
+                if (!resume || !activeMainConversationId) return;
+                try {
+                    const result = await mainConversationClient.messages(activeMainConversationId, {limit: 100});
+                    const assistant = result.messages.find((x) => x.id === resume.dataset.mainResume);
+                    const user = result.messages.find((x) => x.id === resume.dataset.mainUser);
+                    if (!assistant || !user) throw new Error('The saved response could not be found.');
+                    await runMainAssistantTurn(user.content, activeMainConversationId, user.id, assistant.id);
+                } catch (err) { setMainConversationStatus(err.message || 'Could not resume the response.', true); }
+            });
+            window.addEventListener('beforeunload', (ev) => {
+                if (mainUnsentCount > 0) {
+                    ev.preventDefault();
+                    ev.returnValue = '';
+                }
+            });
 
             // Paste image (Ctrl+V) & Drag-and-Drop support for instant study image analysis
             document.addEventListener('paste', (ev) => {
@@ -2172,6 +2565,7 @@
                 wsReconnectDelay = 1500;
                 setSocketBadge('reconnecting');
                 connectWebSocket();
+                flushMainOutbox().catch((err) => setMainConversationStatus(err.message || 'Queued messages could not sync.', true));
             });
 
             try {
@@ -2217,6 +2611,13 @@
         }
 
         async function logoutSession() {
+            try {
+                const client = await mainConversationReady;
+                const pending = await client.pendingCount();
+                if (pending > 0 && !window.confirm(`${pending} unsent message or draft${pending === 1 ? '' : 's'} remain on this device. Log out anyway?`)) return;
+            } catch (err) {
+                if (!window.confirm('Offline message status could not be checked. Log out anyway?')) return;
+            }
             await fetch('/api/auth/logout', { method: 'POST' });
             window.location.reload();
         }

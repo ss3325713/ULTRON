@@ -1591,6 +1591,79 @@ select:focus-visible {
   gap: 0.4rem;
 }
 
+.mentor-conversation-panel {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.45rem;
+  padding: 0.55rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 0.85rem;
+  background: rgba(24, 18, 13, 0.58);
+}
+
+.mentor-conversation-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.mentor-conversation-panel > input {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+.mentor-conversation-list {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 0.4rem;
+  overflow-x: auto;
+  max-height: 4.2rem;
+}
+
+.mentor-conversation-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 0 0 auto;
+  max-width: 18rem;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 0.7rem;
+  color: var(--text-muted);
+  background: rgba(28, 21, 16, 0.72);
+  font-size: 0.7rem;
+}
+
+.mentor-conversation-item.is-active {
+  border-color: var(--amber);
+  color: var(--text-parchment);
+  background: rgba(217, 155, 67, 0.13);
+}
+
+.mentor-conversation-item-title {
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mentor-conversation-item button {
+  color: var(--text-muted);
+  padding: 0.15rem;
+}
+
+.mentor-conversation-status {
+  grid-column: 1 / -1;
+  min-height: 0.8rem;
+  color: var(--text-muted);
+  font-size: 0.65rem;
+}
+
+.mentor-load-older {
+  display: flex;
+  justify-content: center;
+  padding: 0.25rem 0 0.5rem;
+}
+
 .mentor-prompt-chip {
   border: 1px dashed rgba(217, 155, 67, 0.34);
   background: rgba(28, 21, 16, 0.72);

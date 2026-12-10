@@ -2,6 +2,7 @@
 
 import { apiRequest, showToast } from './api.js';
 import { escapeHtml, renderEmptyState } from './ui_shared.js';
+import { ConversationClient, newIdempotencyKey } from '../conversation_client.js';
 
 const MODE_LABELS = {
     explain: 'Explain',
@@ -109,6 +110,12 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
     let serverContext = { subject: 'Core Learning', subject_id: null, topic: '' };
     let recommendations = [];
     let messages = [];
+    const conversationClient = new ConversationClient('study');
+    let activeConversationId = null;
+    let activeConversationHasMore = false;
+    let activeConversationBeforeSeq = null;
+    let conversationItems = [];
+    let conversationSearch = '';
     let msgSeq = 0;
     let activeSpeechMessageId = null;
     let speechActive = false;
@@ -132,6 +139,11 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
     const speakToggleEl = document.getElementById('mentor-speak-toggle');
     const sendBtn = document.getElementById('mentor-send-btn');
     const voiceStatusEl = document.getElementById('mentor-voice-status');
+    const conversationListEl = document.getElementById('mentor-conversation-list');
+    const conversationStatusEl = document.getElementById('mentor-conversation-status');
+    const conversationSearchEl = document.getElementById('mentor-conversation-search');
+    const newConversationBtn = document.getElementById('mentor-conversation-new');
+    const pinConversationBtn = document.getElementById('mentor-conversation-pin');
 
     function setVoiceStatus(text, isError = false) {
         if (!voiceStatusEl) return;
@@ -245,7 +257,7 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
                         <article class="mentor-msg mentor-msg-user">
                             <div class="mentor-msg-head">
                                 <span class="mentor-msg-author">You</span>
-                                <span class="badge-soft">${escapeHtml(MODE_LABELS[msg.mode] || 'Explain')}</span>
+                                <span class="badge-soft">${escapeHtml(msg.syncStatus || MODE_LABELS[msg.mode] || 'Explain')}</span>
                             </div>
                             <div class="mentor-msg-body">${formatMentorMessageHtml(msg.text)}</div>
                         </article>
@@ -266,6 +278,19 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
                                     <i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Retry
                                 </button>
                             </div>
+                        </article>
+                    `;
+                }
+                if (msg.role === 'recover') {
+                    const retryable = msg.status !== 'generating';
+                    return `
+                        <article class="mentor-msg mentor-msg-error" role="status">
+                            <div class="mentor-msg-head">
+                                <span class="mentor-msg-author">${msg.status === 'generating' ? 'Response in progress' : 'Response interrupted'}</span>
+                                <span class="badge-soft badge-crimson">${escapeHtml(msg.status)}</span>
+                            </div>
+                            ${msg.text ? `<div class="mentor-msg-body">${formatMentorMessageHtml(msg.text)}</div>` : ''}
+                            ${retryable ? `<div class="mentor-msg-actions"><button type="button" class="btn-secondary btn-mini" data-mentor-resume="${escapeHtml(msg.id)}"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Resume response</button></div>` : ''}
                         </article>
                     `;
                 }
@@ -304,7 +329,10 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
             `
             : '';
 
-        chatThreadEl.innerHTML = bubblesHtml + loadingHtml;
+        const olderHtml = activeConversationHasMore
+            ? '<div class="mentor-load-older"><button type="button" class="btn-secondary btn-mini" data-mentor-load-older>Load earlier messages</button></div>'
+            : '';
+        chatThreadEl.innerHTML = olderHtml + bubblesHtml + loadingHtml;
         syncSpeechControls();
         chatThreadEl.scrollTop = chatThreadEl.scrollHeight;
     }
@@ -460,6 +488,220 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
         }
     }
 
+    function setConversationStatus(text, isError = false) {
+        if (!conversationStatusEl) return;
+        conversationStatusEl.textContent = text || '';
+        conversationStatusEl.classList.toggle('is-error', Boolean(isError && text));
+    }
+
+    function renderConversationList() {
+        if (!conversationListEl) return;
+        if (!conversationItems.length) {
+            conversationListEl.innerHTML = '<span class="mentor-conversation-status">No saved conversations yet.</span>';
+            return;
+        }
+        conversationListEl.innerHTML = conversationItems.map((item) => `
+            <div class="mentor-conversation-item ${item.id === activeConversationId ? 'is-active' : ''}" role="listitem">
+                ${item.pinned ? '<i class="fa-solid fa-thumbtack" aria-label="Pinned"></i>' : ''}
+                <button type="button" class="mentor-conversation-item-title" data-conversation-open="${escapeHtml(item.id)}" aria-label="Open ${escapeHtml(item.title)}">${escapeHtml(item.title)}</button>
+                <button type="button" data-conversation-rename="${escapeHtml(item.id)}" aria-label="Rename conversation" title="Rename"><i class="fa-solid fa-pen" aria-hidden="true"></i></button>
+                <button type="button" data-conversation-archive="${escapeHtml(item.id)}" aria-label="Archive conversation" title="Archive"><i class="fa-solid fa-box-archive" aria-hidden="true"></i></button>
+                <button type="button" data-conversation-delete="${escapeHtml(item.id)}" aria-label="Move conversation to trash" title="Move to trash"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
+            </div>
+        `).join('');
+    }
+
+    async function refreshConversationList() {
+        try {
+            const result = await conversationClient.list({ q: conversationSearch });
+            conversationItems = result.conversations || [];
+            renderConversationList();
+        } catch (err) {
+            setConversationStatus(err.message || 'Conversation history is unavailable.', true);
+        }
+    }
+
+    async function loadConversation(conversationId) {
+        if (!conversationId || conversationId.startsWith('local-')) return;
+        activeConversationId = conversationId;
+        setConversationStatus('Loading saved conversation…');
+        try {
+            const result = await conversationClient.messages(conversationId, { limit: 50 });
+            messages = mapStoredMessages(result.messages || []);
+            activeConversationHasMore = Boolean(result.has_more);
+            activeConversationBeforeSeq = result.before_seq;
+            renderChatThread();
+            await refreshConversationList();
+            setConversationStatus(result.has_more ? 'Showing the latest 50 messages.' : 'Saved on this ULTRON account.');
+        } catch (err) {
+            setConversationStatus(err.message || 'Could not load this conversation.', true);
+        }
+    }
+
+    function mapStoredMessages(rows) {
+        const userByTurn = new Map();
+        const mapped = [];
+        for (const msg of rows) {
+            if (msg.role === 'user') {
+                const metadata = msg.metadata || {};
+                userByTurn.set(msg.turn_id, msg);
+                mapped.push({ id: msg.id, role: 'user', text: msg.content, mode: metadata.mode || 'explain' });
+            } else if (msg.status === 'completed') {
+                mapped.push({ id: msg.id, role: 'mentor', text: msg.content, engine: (msg.metadata || {}).engine || 'ULTRON' });
+            } else {
+                const source = userByTurn.get(msg.turn_id);
+                mapped.push({
+                    id: msg.id, role: 'recover', status: msg.status, text: msg.content,
+                    assistantMessageId: msg.id, userMessageId: source ? source.id : '',
+                    failedMessage: source ? source.content : '',
+                    mode: source && source.metadata ? source.metadata.mode : 'explain',
+                    metadata: source ? source.metadata : {},
+                });
+            }
+        }
+        return mapped;
+    }
+
+    async function loadOlderConversationMessages() {
+        if (!activeConversationId || !activeConversationHasMore || !activeConversationBeforeSeq) return;
+        const oldHeight = chatThreadEl.scrollHeight;
+        const oldTop = chatThreadEl.scrollTop;
+        const page = await conversationClient.messages(activeConversationId, {
+            limit: 50, beforeSeq: activeConversationBeforeSeq,
+        });
+        messages = [...mapStoredMessages(page.messages || []), ...messages];
+        activeConversationHasMore = Boolean(page.has_more);
+        activeConversationBeforeSeq = page.before_seq;
+        renderChatThread();
+        chatThreadEl.scrollTop = chatThreadEl.scrollHeight - oldHeight + oldTop;
+    }
+
+    async function createNewConversation() {
+        activeConversationId = null;
+        activeConversationHasMore = false;
+        activeConversationBeforeSeq = null;
+        messages = [];
+        renderChatThread();
+        setConversationStatus('New conversation');
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+            try {
+                const created = await conversationClient.create();
+                activeConversationId = created.id;
+                await refreshConversationList();
+                await restoreDraft();
+            } catch (err) {
+                if (err.status !== 0) setConversationStatus(err.message || 'Could not create a conversation.', true);
+            }
+        }
+    }
+
+    async function restoreDraft() {
+        if (!inputEl) return;
+        try {
+            const draft = await conversationClient.loadDraft(activeConversationId);
+            if (draft && draft.content && !inputEl.value) inputEl.value = draft.content;
+        } catch (err) {
+            setConversationStatus('Offline draft storage is unavailable.', true);
+        }
+    }
+
+    async function runStoredMentorTurn(row, turn) {
+        const userMessage = turn.messages.find((msg) => msg.role === 'user');
+        const assistantMessage = turn.messages.find((msg) => msg.role === 'assistant');
+        if (!userMessage || !assistantMessage) return;
+        if (activeConversationId !== row.conversationId) await loadConversation(row.conversationId);
+        if (assistantMessage.status === 'completed') {
+            await loadConversation(row.conversationId);
+            return;
+        }
+        if (assistantMessage.status === 'generating') {
+            await loadConversation(row.conversationId);
+            setConversationStatus('This response is active in another tab. It will appear here when saved.');
+            return;
+        }
+        activeConversationId = row.conversationId;
+        isAsking = true;
+        if (!messages.some((msg) => msg.id === userMessage.id)) {
+            messages.push({ id: userMessage.id, role: 'user', text: userMessage.content, mode: row.metadata.mode || 'explain' });
+        }
+        messages = messages.filter((msg) => msg.id !== assistantMessage.id);
+        renderChatThread();
+        try {
+            const res = await apiRequest('/api/study/mentor/ask', {
+                method: 'POST',
+                json: {
+                    message: userMessage.content,
+                    mode: (row.metadata || userMessage.metadata || {}).mode || 'explain',
+                    subject: (row.metadata || userMessage.metadata || {}).subject,
+                    subject_id: (row.metadata || userMessage.metadata || {}).subject_id,
+                    topic: (row.metadata || userMessage.metadata || {}).topic,
+                    speak: Boolean((row.metadata || userMessage.metadata || {}).speak),
+                    conversation_id: row.conversationId,
+                    user_message_id: userMessage.id,
+                    assistant_message_id: assistantMessage.id,
+                },
+            });
+            const replyText = String(res.reply || 'Action completed.');
+            const engineLabel = normalizeResponseEngine(res.engine, res || {});
+            messages.push({ id: assistantMessage.id, role: 'mentor', text: replyText, engine: engineLabel });
+            if (res.timers && typeof applyTimers === 'function') applyTimers(res.timers);
+            if (Array.isArray(res.recommendations)) recommendations = res.recommendations;
+            speakTextIfEnabled(res.spoken || replyText, res);
+            await refreshConversationList();
+            setConversationStatus('Message saved');
+        } catch (err) {
+            const serverMessages = await conversationClient.messages(row.conversationId, { limit: 50 }).catch(() => null);
+            if (serverMessages) {
+                activeConversationId = row.conversationId;
+                await loadConversation(row.conversationId);
+            }
+            setConversationStatus(err.message || 'Response is saved and can be resumed.', true);
+        } finally {
+            isAsking = false;
+            renderChatThread();
+        }
+    }
+
+    async function resumeStoredResponse(msg) {
+        if (!activeConversationId || !msg.userMessageId || isAsking) return;
+        try {
+            const result = await conversationClient.messages(activeConversationId, { limit: 100 });
+            const user = result.messages.find((row) => row.id === msg.userMessageId);
+            const assistant = result.messages.find((row) => row.id === msg.assistantMessageId);
+            if (!user || !assistant) throw new Error('The saved response could not be found.');
+            await runStoredMentorTurn(
+                { conversationId: activeConversationId, metadata: user.metadata || {} },
+                { messages: [user, assistant] },
+            );
+        } catch (err) {
+            setConversationStatus(err.message, true);
+        }
+    }
+
+    async function initializeConversationHistory() {
+        await refreshConversationList();
+        const pending = await conversationClient.pendingTurns().catch(() => []);
+        if (pending.length && !conversationItems.length) {
+            activeConversationId = pending[0].conversationId;
+            messages = pending.filter((row) => row.conversationId === activeConversationId).map((row) => ({
+                id: row.id, role: 'user', text: row.content, mode: row.metadata.mode || 'explain', syncStatus: 'Queued offline',
+            }));
+            setConversationStatus(`${pending.length} message${pending.length === 1 ? '' : 's'} queued to sync.`);
+            renderChatThread();
+        } else if (conversationItems.length) {
+            await loadConversation(conversationItems[0].id);
+        } else {
+            await createNewConversation();
+        }
+        await restoreDraft();
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+            await conversationClient.flushPending({
+                onStatus: (_row, status) => setConversationStatus(status === 'syncing' ? 'Syncing queued messages…' : status === 'auth_required' ? 'Sign in again to sync queued messages.' : ''),
+                onSaved: runStoredMentorTurn,
+            });
+        }
+    }
+
     async function askMentor(rawMessage, { modeOverride = null } = {}) {
         const cleanMessage = String(rawMessage || '').trim();
         if (!cleanMessage || isAsking) return;
@@ -472,78 +714,60 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
 
         const ctx = readEffectiveContext();
         const speak = Boolean(speakToggleEl && speakToggleEl.checked);
-
-        messages.push({
-            id: `m-${++msgSeq}`,
-            role: 'user',
-            text: cleanMessage,
-            mode: useMode,
-        });
+        const metadata = { mode: useMode, subject: ctx.subject, subject_id: ctx.subject_id, topic: ctx.topic, speak };
+        const idempotencyKey = newIdempotencyKey();
 
         isAsking = true;
         if (sendBtn) sendBtn.disabled = true;
         if (inputEl) inputEl.value = '';
+        try { await conversationClient.saveDraft(activeConversationId, ''); } catch (e) {}
         renderChatThread();
 
         try {
             if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-                throw new Error('Browser is offline. Reconnect or retry to reach the study mentor.');
+                const queued = await conversationClient.queueTurn({
+                    conversationId: activeConversationId, content: cleanMessage, metadata, idempotencyKey,
+                });
+                activeConversationId = queued.conversationId;
+                messages.push({ id: queued.id, role: 'user', text: cleanMessage, mode: useMode, syncStatus: 'Queued offline' });
+                setConversationStatus('Message is queued on this device until the connection returns.');
+                renderChatThread();
+                return;
             }
-            const res = await apiRequest('/api/study/mentor/ask', {
-                method: 'POST',
-                json: {
-                    message: cleanMessage,
-                    mode: useMode,
-                    subject: ctx.subject,
-                    subject_id: ctx.subject_id,
-                    topic: ctx.topic,
-                    speak,
-                },
-            });
-
-            if (res && res.timers && typeof applyTimers === 'function') {
-                applyTimers(res.timers);
+            if (activeConversationId && activeConversationId.startsWith('local-')) {
+                await conversationClient.flushPending({ onSaved: runStoredMentorTurn });
+                if (activeConversationId.startsWith('local-')) activeConversationId = null;
             }
-            if (res && Array.isArray(res.recommendations)) {
-                recommendations = res.recommendations;
-                renderRecommendations();
+            if (!activeConversationId) {
+                const created = await conversationClient.create(cleanMessage.slice(0, 80) || 'New conversation');
+                activeConversationId = created.id;
             }
-            if (res && (res.context || res.active_context)) {
-                const nextCtx = res.context || res.active_context;
-                serverContext = {
-                    subject: nextCtx.subject || serverContext.subject,
-                    subject_id: nextCtx.subject_id ?? serverContext.subject_id,
-                    topic: nextCtx.topic || nextCtx.topic_text || serverContext.topic,
-                };
-                syncContextBanner();
+            let turn;
+            try {
+                turn = await conversationClient.beginTurn(activeConversationId, cleanMessage, idempotencyKey, metadata);
+            } catch (err) {
+                if (!err.status || err.status === 0 || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+                    const queued = await conversationClient.queueTurn({
+                        conversationId: activeConversationId, content: cleanMessage, metadata, idempotencyKey,
+                    });
+                    activeConversationId = queued.conversationId;
+                    messages.push({ id: queued.id, role: 'user', text: cleanMessage, mode: useMode, syncStatus: 'Queued to sync' });
+                    setConversationStatus('Connection interrupted. Message saved to this device and queued to sync.');
+                    return;
+                }
+                throw err;
             }
-
-            const replyText = String(
-                (res && (res.reply ?? res.answer ?? res.response ?? res.message ?? res.content)) ||
-                'Action completed.',
-            );
-            const engineLabel = normalizeResponseEngine(res && res.engine, res || {});
-
-            messages.push({
-                id: `m-${++msgSeq}`,
-                role: 'mentor',
-                text: replyText,
-                engine: engineLabel,
-            });
-            speakTextIfEnabled((res && res.spoken) || replyText, res);
+            const assistantMessage = turn.messages.find((msg) => msg.role === 'assistant');
+            if (turn.duplicate && assistantMessage && assistantMessage.status === 'completed') {
+                await loadConversation(activeConversationId);
+                return;
+            }
+            await runStoredMentorTurn({ conversationId: activeConversationId, content: cleanMessage, metadata }, turn);
         } catch (err) {
-            const offlineMsg = (typeof navigator !== 'undefined' && navigator.onLine === false)
-                ? 'You are currently offline. Check your connection and tap Retry.'
-                : (err && err.message ? err.message : 'Unable to reach AI Study Mentor.');
-
-            messages.push({
-                id: `m-${++msgSeq}`,
-                role: 'error',
-                text: offlineMsg,
-                failedMessage: cleanMessage,
-                mode: useMode,
-            });
-            showToast(offlineMsg, 3800);
+            const message = err && err.message ? err.message : 'Unable to reach AI Study Mentor.';
+            messages.push({ id: `m-${++msgSeq}`, role: 'error', text: message, failedMessage: cleanMessage, mode: useMode });
+            setConversationStatus(message, true);
+            showToast(message, 3800);
         } finally {
             isAsking = false;
             if (sendBtn) sendBtn.disabled = false;
@@ -749,6 +973,11 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
 
     if (chatThreadEl) {
         chatThreadEl.addEventListener('click', (ev) => {
+            const olderBtn = ev.target && ev.target.closest ? ev.target.closest('[data-mentor-load-older]') : null;
+            if (olderBtn) {
+                loadOlderConversationMessages().catch((err) => setConversationStatus(err.message || 'Earlier messages could not be loaded.', true));
+                return;
+            }
             const speakBtn = ev.target && ev.target.closest ? ev.target.closest('[data-mentor-speak]') : null;
             if (speakBtn) {
                 const message = messages.find((m) => m.id === speakBtn.dataset.mentorSpeak && m.role === 'mentor');
@@ -761,6 +990,12 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
                 return;
             }
             const retryBtn = ev.target && ev.target.closest ? ev.target.closest('[data-mentor-retry]') : null;
+            const resumeBtn = ev.target && ev.target.closest ? ev.target.closest('[data-mentor-resume]') : null;
+            if (resumeBtn && !isAsking) {
+                const saved = messages.find((m) => m.id === resumeBtn.dataset.mentorResume && m.role === 'recover');
+                if (saved) resumeStoredResponse(saved);
+                return;
+            }
             if (!retryBtn || isAsking) return;
             const msgId = retryBtn.dataset.mentorRetry;
             const failedEntry = messages.find((m) => m.id === msgId && m.role === 'error');
@@ -770,6 +1005,74 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
             askMentor(failedEntry.failedMessage, { modeOverride: failedEntry.mode || activeMode });
         });
     }
+
+    if (conversationListEl) {
+        conversationListEl.addEventListener('click', async (ev) => {
+            const open = ev.target.closest('[data-conversation-open]');
+            const rename = ev.target.closest('[data-conversation-rename]');
+            const archive = ev.target.closest('[data-conversation-archive]');
+            const remove = ev.target.closest('[data-conversation-delete]');
+            try {
+                if (open) await loadConversation(open.dataset.conversationOpen);
+                else if (rename) {
+                    const item = conversationItems.find((x) => x.id === rename.dataset.conversationRename);
+                    const title = window.prompt('Rename conversation', item ? item.title : '');
+                    if (title && item) {
+                        await conversationClient.update(item.id, { title });
+                        await refreshConversationList();
+                    }
+                } else if (archive) {
+                    await conversationClient.update(archive.dataset.conversationArchive, { archived: true });
+                    if (activeConversationId === archive.dataset.conversationArchive) await createNewConversation();
+                    await refreshConversationList();
+                } else if (remove) {
+                    await conversationClient.remove(remove.dataset.conversationDelete);
+                    if (activeConversationId === remove.dataset.conversationDelete) await createNewConversation();
+                    await refreshConversationList();
+                    setConversationStatus('Conversation moved to recoverable trash.');
+                }
+            } catch (err) {
+                setConversationStatus(err.message || 'Conversation update failed.', true);
+            }
+        });
+    }
+
+    if (newConversationBtn) newConversationBtn.addEventListener('click', () => createNewConversation());
+    if (pinConversationBtn) {
+        pinConversationBtn.addEventListener('click', async () => {
+            const current = conversationItems.find((item) => item.id === activeConversationId);
+            if (!current) return;
+            try {
+                await conversationClient.update(current.id, { pinned: !current.pinned });
+                await refreshConversationList();
+                setConversationStatus(current.pinned ? 'Conversation unpinned.' : 'Conversation pinned.');
+            } catch (err) { setConversationStatus(err.message, true); }
+        });
+    }
+    if (conversationSearchEl) {
+        let searchTimer = null;
+        conversationSearchEl.addEventListener('input', () => {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => {
+                conversationSearch = conversationSearchEl.value.trim();
+                refreshConversationList();
+            }, 250);
+        });
+    }
+    if (inputEl) {
+        inputEl.addEventListener('input', () => {
+            conversationClient.saveDraft(activeConversationId, inputEl.value).catch(() => {});
+        });
+    }
+    window.addEventListener('online', () => {
+        conversationClient.flushPending({
+            onStatus: (_row, status, err) => setConversationStatus(
+                status === 'syncing' ? 'Syncing queued messages…' : status === 'auth_required'
+                    ? 'Sign in again to sync queued messages.' : (err ? err.message : ''), Boolean(err)
+            ),
+            onSaved: runStoredMentorTurn,
+        });
+    });
 
     const onPageExit = () => {
         teardownRecognition({ abort: true });
@@ -788,11 +1091,18 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
     syncContextBanner();
     renderRecommendations();
     renderChatThread();
+    initializeConversationHistory().catch((err) => setConversationStatus(err.message || 'History could not be loaded.', true));
 
     return {
         refreshContext,
         syncContextBanner,
         askMentor,
+        refreshConversationEvent: async (conversationId) => {
+            await refreshConversationList();
+            if (conversationId && conversationId === activeConversationId && !isAsking) {
+                await loadConversation(conversationId);
+            }
+        },
         stopVoice: () => teardownRecognition({ abort: true }),
     };
 }

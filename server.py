@@ -794,6 +794,9 @@ async def analyze_camera_snapshot_endpoint(req: CameraSnapshotRequest):
 
 class ChatRequest(BaseModel):
     message: str
+    conversation_id: Optional[str] = None
+    user_message_id: Optional[str] = None
+    assistant_message_id: Optional[str] = None
 
 
 @app.post("/api/voice/interrupt", dependencies=[Depends(require_auth)])
@@ -841,6 +844,27 @@ async def chat_endpoint(req: ChatRequest):
 @app.post("/api/chat/stream", dependencies=[Depends(require_auth)])
 async def chat_stream_endpoint(req: ChatRequest):
     """Streams LLM text deltas while incrementally feeding complete sentences into TTS."""
+    conversation_turn = None
+    conversation_history = None
+    if any((req.conversation_id, req.user_message_id, req.assistant_message_id)):
+        if not all((req.conversation_id, req.user_message_id, req.assistant_message_id)):
+            raise HTTPException(status_code=400, detail="All conversation turn IDs are required together")
+        try:
+            conversation_turn = conversation_store.validate_turn(
+                req.conversation_id, req.user_message_id, req.assistant_message_id
+            )
+            if conversation_turn["user"]["content"] != req.message.strip():
+                raise HTTPException(status_code=400, detail="Message does not match the saved conversation turn")
+            if not conversation_store.claim_generation(req.conversation_id, req.assistant_message_id):
+                raise HTTPException(status_code=409, detail="This response is already running or complete")
+            conversation_history = conversation_store.context_before(
+                req.conversation_id, conversation_turn["user"]["seq"], limit=12
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     speaker.interrupt()
     context_engine.record_user_message(req.message)
     v_state = vision.get_state()
@@ -854,90 +878,123 @@ async def chat_stream_endpoint(req: ChatRequest):
     def _producer():
         speech_buf = ""
         full_raw = ""
+        last_persisted_len = 0
+        last_persisted_at = time.monotonic()
         defer_speech = False
         held_for_leading_tag = True
 
         try:
-            for ev in brain.generate_chat_response_stream(
-                user_message=req.message,
-                vision_state=v_state,
-                activity_state=a_state,
-            ):
-                if cancel_flag.is_set():
-                    speaker.interrupt()
-                    return
+            with brain.suppress_legacy_history():
+                stream = brain.generate_chat_response_stream(
+                    user_message=req.message,
+                    vision_state=v_state,
+                    activity_state=a_state,
+                    conversation_history=conversation_history,
+                )
+                for ev in stream:
+                    if cancel_flag.is_set():
+                        speaker.interrupt()
+                        return
 
-                if ev["type"] == "token":
-                    tok = ev["text"]
-                    full_raw += tok
-                    speech_buf += tok
+                    if ev["type"] == "token":
+                        tok = ev["text"]
+                        full_raw += tok
+                        speech_buf += tok
 
-                    # Forward raw delta only once leading [[ACTION:...]] tag (if any) finishes
-                    if held_for_leading_tag:
-                        stripped = full_raw.lstrip()
-                        if stripped.startswith("[["):
-                            if "]]" in stripped:
+                        if conversation_turn and (
+                            len(full_raw) - last_persisted_len >= 600
+                            or time.monotonic() - last_persisted_at >= 1.5
+                        ):
+                            conversation_store.update_assistant(
+                                req.conversation_id, req.assistant_message_id, full_raw, "generating"
+                            )
+                            last_persisted_len = len(full_raw)
+                            last_persisted_at = time.monotonic()
+
+                        # Forward raw delta only once leading [[ACTION:...]] tag (if any) finishes
+                        if held_for_leading_tag:
+                            stripped = full_raw.lstrip()
+                            if stripped.startswith("[["):
+                                if "]]" in stripped:
+                                    held_for_leading_tag = False
+                                    speech_buf = re.sub(r"^\s*\[\[[^\]]+\]\]\s*", "", full_raw)
+                            elif len(stripped) >= 3 or (stripped and not stripped.startswith("[")):
                                 held_for_leading_tag = False
-                                speech_buf = re.sub(r"^\s*\[\[[^\]]+\]\]\s*", "", full_raw)
-                        elif len(stripped) >= 3 or (stripped and not stripped.startswith("[")):
-                            held_for_leading_tag = False
 
-                    if not held_for_leading_tag:
-                        # Defer incremental TTS if math steps / LaTeX / teacher tag detected
-                        if not defer_speech and re.search(r"(\$\$|\[\[SOL\]\]|\[\[TEACHER_VOICE|Step\s*1\b|```)", full_raw):
-                            defer_speech = True
+                        if not held_for_leading_tag:
+                            if not defer_speech and re.search(r"(\$\$|\[\[SOL\]\]|\[\[TEACHER_VOICE|Step\s*1\b|```)", full_raw):
+                                defer_speech = True
 
-                        if not defer_speech:
-                            # Hold back partial trailing [[... tag fragments
-                            safe_part = speech_buf
-                            if "[[" in safe_part and "]]" not in safe_part.split("[[")[-1]:
-                                safe_part = safe_part[:safe_part.rfind("[[")]
-                            # Flush complete paragraphs or sentences cleanly
-                            while "\n\n" in safe_part:
-                                para, rest = safe_part.split("\n\n", 1)
-                                if para.strip():
-                                    speaker.feed_streaming_chunk(utt_id, para.strip(), paragraph_end=True)
-                                consumed = len(para) + 2
-                                speech_buf = speech_buf[consumed:]
-                                safe_part = rest
+                            if not defer_speech:
+                                safe_part = speech_buf
+                                if "[[" in safe_part and "]]" not in safe_part.split("[[")[-1]:
+                                    safe_part = safe_part[:safe_part.rfind("[[")]
+                                while "\n\n" in safe_part:
+                                    para, rest = safe_part.split("\n\n", 1)
+                                    if para.strip():
+                                        speaker.feed_streaming_chunk(utt_id, para.strip(), paragraph_end=True)
+                                    consumed = len(para) + 2
+                                    speech_buf = speech_buf[consumed:]
+                                    safe_part = rest
 
-                            sent_matches = list(re.finditer(r"[.!?]\s+", safe_part))
-                            if sent_matches:
-                                split_idx = sent_matches[-1].end()
-                                complete_block = safe_part[:split_idx].strip()
-                                if complete_block:
-                                    speaker.feed_streaming_chunk(utt_id, complete_block, paragraph_end=False)
-                                speech_buf = speech_buf[split_idx:]
+                                sent_matches = list(re.finditer(r"[.!?]\s+", safe_part))
+                                if sent_matches:
+                                    split_idx = sent_matches[-1].end()
+                                    complete_block = safe_part[:split_idx].strip()
+                                    if complete_block:
+                                        speaker.feed_streaming_chunk(utt_id, complete_block, paragraph_end=False)
+                                    speech_buf = speech_buf[split_idx:]
 
-                    loop.call_soon_threadsafe(
-                        ev_queue.put_nowait,
-                        {"type": "delta", "text": tok, "first_token_ms": ev.get("first_token_ms")},
-                    )
+                        loop.call_soon_threadsafe(
+                            ev_queue.put_nowait,
+                            {"type": "delta", "text": tok, "first_token_ms": ev.get("first_token_ms")},
+                        )
 
-                elif ev["type"] == "done":
-                    result = ev["result"]
-                    if result.get("action"):
-                        threadsafe_broadcast({"type": "action_execution", "action": result["action"]})
-                    result["mode_state"] = brain.mode_manager.get_state()
-                    spoken_text = result.get("spoken") or result["reply"]
-                    context_engine.record_ultron_speech(spoken_text)
+                    elif ev["type"] == "done":
+                        result = ev["result"]
+                        if result.get("action"):
+                            threadsafe_broadcast({"type": "action_execution", "action": result["action"]})
+                        result["mode_state"] = brain.mode_manager.get_state()
+                        spoken_text = result.get("spoken") or result["reply"]
+                        context_engine.record_ultron_speech(spoken_text)
 
-                    if utt_id:
-                        if defer_speech or not full_raw:
-                            # Deterministic fast-path or buffered math/teacher-voice narration
-                            speaker.feed_streaming_chunk(utt_id, spoken_text, paragraph_end=True)
-                        elif speech_buf.strip():
-                            rem = re.sub(r"\[\[TEACHER_VOICE:[\s\S]*?\]\]", "", speech_buf).strip()
-                            if rem:
-                                speaker.feed_streaming_chunk(utt_id, rem, paragraph_end=True)
-                        speaker.finish_streaming_utterance(utt_id)
+                        if conversation_turn:
+                            conversation_store.update_assistant(
+                                req.conversation_id, req.assistant_message_id, result.get("reply", full_raw), "completed"
+                            )
+                            threadsafe_broadcast({"type": "conversation_changed", "conversation_id": req.conversation_id, "surface": "main"})
 
-                    result["utterance_id"] = utt_id
-                    loop.call_soon_threadsafe(ev_queue.put_nowait, {"type": "done", **result})
+                        if utt_id:
+                            if defer_speech or not full_raw:
+                                speaker.feed_streaming_chunk(utt_id, spoken_text, paragraph_end=True)
+                            elif speech_buf.strip():
+                                rem = re.sub(r"\[\[TEACHER_VOICE:[\s\S]*?\]\]", "", speech_buf).strip()
+                                if rem:
+                                    speaker.feed_streaming_chunk(utt_id, rem, paragraph_end=True)
+                            speaker.finish_streaming_utterance(utt_id)
+
+                        result["utterance_id"] = utt_id
+                        loop.call_soon_threadsafe(ev_queue.put_nowait, {"type": "done", **result})
         except Exception as e:
+            if conversation_turn:
+                try:
+                    conversation_store.update_assistant(
+                        req.conversation_id, req.assistant_message_id, full_raw, "failed"
+                    )
+                    threadsafe_broadcast({"type": "conversation_changed", "conversation_id": req.conversation_id, "surface": "main"})
+                except Exception:
+                    pass
             speaker.finish_streaming_utterance(utt_id)
             loop.call_soon_threadsafe(ev_queue.put_nowait, {"type": "error", "error": str(e)})
         finally:
+            if conversation_turn and cancel_flag.is_set():
+                try:
+                    conversation_store.update_assistant(
+                        req.conversation_id, req.assistant_message_id, full_raw, "interrupted"
+                    )
+                    threadsafe_broadcast({"type": "conversation_changed", "conversation_id": req.conversation_id, "surface": "main"})
+                except Exception:
+                    pass
             loop.call_soon_threadsafe(ev_queue.put_nowait, None)
 
     threading.Thread(target=_producer, daemon=True).start()
@@ -1059,9 +1116,11 @@ app.include_router(
         bg_manager=study_bg_manager,
         gamification=study_gamification,
         mentor=study_mentor,
+        conversation_store=conversation_store,
+        conversation_notify=threadsafe_broadcast,
     )
 )
-app.include_router(create_conversation_router(require_auth_dep=require_auth, store=conversation_store))
+app.include_router(create_conversation_router(require_auth_dep=require_auth, store=conversation_store, notify=threadsafe_broadcast))
 
 
 @app.websocket("/ws")

@@ -193,6 +193,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 } else if (msg.type === 'study_phase_complete') {
                     if (msg.timers) timerCtrl.applyServerTimers(msg.timers);
                     timerCtrl.onPhaseComplete(msg.event);
+                } else if (msg.type === 'conversation_changed' && msg.surface === 'study' && mentorCtrl) {
+                    mentorCtrl.refreshConversationEvent(msg.conversation_id).catch(() => {});
                 }
             } catch (e) {}
         };

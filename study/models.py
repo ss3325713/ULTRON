@@ -220,4 +220,7 @@ class MentorAskRequest(BaseModel):
     subject_id: Optional[int] = None
     topic: Optional[str] = Field(default=None, max_length=120)
     speak: bool = False
+    conversation_id: Optional[str] = None
+    user_message_id: Optional[str] = None
+    assistant_message_id: Optional[str] = None
 

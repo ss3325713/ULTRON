@@ -113,6 +113,13 @@ class ConversationStore:
         self.get(conversation_id)
         conn = self._connect()
         try:
+            stale_before = time.time() - 900
+            conn.execute(
+                """UPDATE conversation_messages SET status = 'interrupted', updated_at = ?
+                   WHERE conversation_id = ? AND role = 'assistant' AND status = 'generating' AND updated_at < ?""",
+                (time.time(), conversation_id, stale_before),
+            )
+            conn.commit()
             where = "conversation_id = ?"
             args: List[Any] = [conversation_id]
             if before_seq is not None:
@@ -136,7 +143,8 @@ class ConversationStore:
         finally:
             conn.close()
 
-    def begin_turn(self, conversation_id: str, content: str, idempotency_key: str) -> Dict[str, Any]:
+    def begin_turn(self, conversation_id: str, content: str, idempotency_key: str,
+                   metadata: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         clean_content = (content or "").strip()
         clean_key = (idempotency_key or "").strip()
         if not clean_content:
@@ -145,6 +153,9 @@ class ConversationStore:
             raise ValueError("Message is too long (maximum 40000 characters)")
         if not clean_key or len(clean_key) > 120:
             raise ValueError("A client idempotency key (1-120 characters) is required")
+        metadata_json = json.dumps(metadata if isinstance(metadata, dict) else {}, ensure_ascii=False)
+        if len(metadata_json) > 8000:
+            raise ValueError("Message metadata is too large")
         now = time.time()
         conn = self._connect()
         try:
@@ -189,14 +200,14 @@ class ConversationStore:
                 """INSERT INTO conversation_messages
                    (id, conversation_id, turn_id, seq, role, content, status, idempotency_key,
                     metadata_json, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, 'user', ?, 'saved', ?, '{}', ?, ?)""",
-                (user_id, conversation_id, turn_id, user_seq, clean_content, clean_key, now, now),
+                   VALUES (?, ?, ?, ?, 'user', ?, 'saved', ?, ?, ?, ?)""",
+                (user_id, conversation_id, turn_id, user_seq, clean_content, clean_key, metadata_json, now, now),
             )
             conn.execute(
                 """INSERT INTO conversation_messages
                    (id, conversation_id, turn_id, seq, role, content, status,
                     metadata_json, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, 'assistant', '', 'generating', '{}', ?, ?)""",
+                   VALUES (?, ?, ?, ?, 'assistant', '', 'saved', '{}', ?, ?)""",
                 (assistant_id, conversation_id, turn_id, user_seq + 1, now, now),
             )
             title = str(conversation["title"] or "New conversation")
@@ -240,6 +251,7 @@ class ConversationStore:
                 raise KeyError("Assistant message not found")
             current = row["status"]
             allowed = {
+                "saved": {"generating", "interrupted", "failed"},
                 "generating": {"generating", "completed", "interrupted", "failed"},
                 "interrupted": {"generating", "interrupted", "failed"},
                 "failed": {"generating", "failed"},
@@ -268,6 +280,51 @@ class ConversationStore:
             raise
         finally:
             conn.close()
+
+    def validate_turn(self, conversation_id: str, user_message_id: str,
+                      assistant_message_id: str) -> Dict[str, Any]:
+        self.get(conversation_id)
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """SELECT id, conversation_id, turn_id, seq, role, content, status,
+                          idempotency_key, metadata_json, created_at, updated_at
+                   FROM conversation_messages
+                   WHERE conversation_id = ? AND id IN (?, ?) ORDER BY seq""",
+                (conversation_id, user_message_id, assistant_message_id),
+            ).fetchall()
+            if len(rows) != 2 or rows[0]["role"] != "user" or rows[1]["role"] != "assistant":
+                raise KeyError("Conversation turn not found")
+            if rows[0]["turn_id"] != rows[1]["turn_id"]:
+                raise ValueError("Messages do not belong to the same turn")
+            return {"user": self._dict(rows[0]), "assistant": self._dict(rows[1])}
+        finally:
+            conn.close()
+
+    def claim_generation(self, conversation_id: str, message_id: str) -> bool:
+        self.get(conversation_id)
+        conn = self._connect()
+        try:
+            cur = conn.execute(
+                """UPDATE conversation_messages SET status = 'generating', content = '', updated_at = ?
+                   WHERE id = ? AND conversation_id = ? AND role = 'assistant'
+                     AND status IN ('saved', 'interrupted', 'failed')""",
+                (time.time(), message_id, conversation_id),
+            )
+            claimed = cur.rowcount == 1
+            conn.commit()
+            return claimed
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def context_before(self, conversation_id: str, seq: int, limit: int = 12) -> List[Dict[str, str]]:
+        page = self.get_messages(conversation_id, limit, before_seq=seq)
+        return [{"role": row["role"], "content": row["content"]}
+                for row in page["messages"]
+                if (row["role"] == "user" or row["status"] == "completed") and row["content"].strip()]
 
     def update_metadata(self, conversation_id: str, *, title: Optional[str] = None,
                         pinned: Optional[bool] = None, archived: Optional[bool] = None) -> Dict[str, Any]:
@@ -310,7 +367,7 @@ class ConversationStore:
         conn = self._connect()
         try:
             exists = conn.execute(
-                "SELECT id FROM conversations WHERE owner_key = ? AND id = ?",
+                "SELECT id, surface FROM conversations WHERE owner_key = ? AND id = ?",
                 (OWNER_KEY, conversation_id),
             ).fetchone()
             if exists is None:
@@ -326,7 +383,7 @@ class ConversationStore:
             raise
         finally:
             conn.close()
-        return {"id": conversation_id, "deleted": deleted, "restorable": True}
+        return {"id": conversation_id, "surface": exists["surface"], "deleted": deleted, "restorable": True}
 
 
 class ConversationCreateRequest(BaseModel):
@@ -343,6 +400,7 @@ class ConversationUpdateRequest(BaseModel):
 class ConversationTurnRequest(BaseModel):
     content: str = Field(min_length=1, max_length=40000)
     idempotency_key: str = Field(min_length=1, max_length=120)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
 class AssistantUpdateRequest(BaseModel):
@@ -350,13 +408,26 @@ class AssistantUpdateRequest(BaseModel):
     status: str
 
 
-def create_conversation_router(*, require_auth_dep, store: ConversationStore):
+def create_conversation_router(*, require_auth_dep, store: ConversationStore, notify=None):
     router = APIRouter(prefix="/api/conversations", tags=["conversations"],
                        dependencies=[Depends(require_auth_dep)])
+
+    def notify_change(conversation_id: str, surface: Optional[str] = None):
+        if notify is None:
+            return
+        try:
+            conversation = store.get(conversation_id) if surface is None else {"surface": surface}
+            notify({"type": "conversation_changed", "conversation_id": conversation_id,
+                    "surface": conversation["surface"]})
+        except Exception:
+            pass
+
     @router.post("")
     async def create_conversation(req: ConversationCreateRequest):
         try:
-            return store.create(req.surface, req.title)
+            result = store.create(req.surface, req.title)
+            notify_change(result["id"])
+            return result
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
@@ -400,7 +471,10 @@ def create_conversation_router(*, require_auth_dep, store: ConversationStore):
     @router.post("/{conversation_id}/turns")
     async def begin_turn(conversation_id: str, req: ConversationTurnRequest):
         try:
-            return store.begin_turn(conversation_id, req.content, req.idempotency_key)
+            result = store.begin_turn(conversation_id, req.content, req.idempotency_key, req.metadata)
+            if not result.get("duplicate"):
+                notify_change(conversation_id)
+            return result
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
         except ValueError as exc:
@@ -409,7 +483,9 @@ def create_conversation_router(*, require_auth_dep, store: ConversationStore):
     @router.patch("/{conversation_id}/messages/{message_id}")
     async def update_assistant_message(conversation_id: str, message_id: str, req: AssistantUpdateRequest):
         try:
-            return store.update_assistant(conversation_id, message_id, req.content, req.status)
+            result = store.update_assistant(conversation_id, message_id, req.content, req.status)
+            notify_change(conversation_id)
+            return result
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
         except ValueError as exc:
@@ -418,7 +494,9 @@ def create_conversation_router(*, require_auth_dep, store: ConversationStore):
     @router.patch("/{conversation_id}")
     async def update_conversation(conversation_id: str, req: ConversationUpdateRequest):
         try:
-            return store.update_metadata(conversation_id, title=req.title, pinned=req.pinned, archived=req.archived)
+            result = store.update_metadata(conversation_id, title=req.title, pinned=req.pinned, archived=req.archived)
+            notify_change(conversation_id)
+            return result
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
         except ValueError as exc:
@@ -427,14 +505,18 @@ def create_conversation_router(*, require_auth_dep, store: ConversationStore):
     @router.delete("/{conversation_id}")
     async def delete_conversation(conversation_id: str):
         try:
-            return store.soft_delete(conversation_id, True)
+            result = store.soft_delete(conversation_id, True)
+            notify_change(conversation_id, result.get("surface"))
+            return result
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
 
     @router.post("/{conversation_id}/restore")
     async def restore_conversation(conversation_id: str):
         try:
-            return store.soft_delete(conversation_id, False)
+            result = store.soft_delete(conversation_id, False)
+            notify_change(conversation_id, result.get("surface"))
+            return result
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
 

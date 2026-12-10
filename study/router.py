@@ -59,6 +59,8 @@ def create_study_router(
     bg_manager: BackgroundManager,
     gamification: GamificationService,
     mentor: Optional[Any] = None,
+    conversation_store: Optional[Any] = None,
+    conversation_notify: Optional[Callable[[Dict[str, Any]], Any]] = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/study", tags=["study_space"], dependencies=[Depends(require_auth_dep)])
 
@@ -674,17 +676,71 @@ def create_study_router(
     @router.post("/mentor/ask")
     async def ask_mentor(req: MentorAskRequest):
         svc = _require_mentor()
+        turn = None
+        turn_history = None
+        generation_claimed = False
         try:
-            return await asyncio.to_thread(
-                svc.ask,
-                message=req.message,
-                mode=req.mode,
-                subject=req.subject,
-                subject_id=req.subject_id,
-                topic=req.topic,
-                speak=req.speak,
-            )
+            if any((req.conversation_id, req.user_message_id, req.assistant_message_id)):
+                if conversation_store is None or not all((req.conversation_id, req.user_message_id, req.assistant_message_id)):
+                    raise ValueError("All conversation turn IDs are required together")
+                turn = conversation_store.validate_turn(
+                    req.conversation_id, req.user_message_id, req.assistant_message_id
+                )
+                if turn["user"]["content"] != req.message.strip():
+                    raise ValueError("Message does not match the saved conversation turn")
+                if not conversation_store.claim_generation(req.conversation_id, req.assistant_message_id):
+                    raise HTTPException(status_code=409, detail="This response is already running or complete")
+                generation_claimed = True
+                turn_history = conversation_store.context_before(
+                    req.conversation_id, turn["user"]["seq"], limit=12
+                )
+
+            def run_mentor():
+                if turn is None:
+                    return svc.ask(
+                        message=req.message, mode=req.mode, subject=req.subject,
+                        subject_id=req.subject_id, topic=req.topic, speak=req.speak,
+                    )
+                with svc.brain.suppress_legacy_history():
+                    return svc.ask(
+                        message=req.message, mode=req.mode, subject=req.subject,
+                        subject_id=req.subject_id, topic=req.topic, speak=req.speak,
+                        conversation_history=turn_history,
+                    )
+
+            result = await asyncio.to_thread(run_mentor)
+            if turn is not None:
+                conversation_store.update_assistant(
+                    req.conversation_id, req.assistant_message_id, result.get("reply", ""), "completed"
+                )
+                if conversation_notify:
+                    conversation_notify({"type": "conversation_changed", "conversation_id": req.conversation_id, "surface": "study"})
+            return result
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e))
         except (ValueError, DBIntegrityError) as e:
+            if generation_claimed:
+                try:
+                    conversation_store.update_assistant(
+                        req.conversation_id, req.assistant_message_id, "", "failed"
+                    )
+                    if conversation_notify:
+                        conversation_notify({"type": "conversation_changed", "conversation_id": req.conversation_id, "surface": "study"})
+                except Exception:
+                    pass
             raise HTTPException(status_code=400, detail=str(e))
+        except HTTPException:
+            raise
+        except Exception:
+            if generation_claimed:
+                try:
+                    conversation_store.update_assistant(
+                        req.conversation_id, req.assistant_message_id, "", "failed"
+                    )
+                    if conversation_notify:
+                        conversation_notify({"type": "conversation_changed", "conversation_id": req.conversation_id, "surface": "study"})
+                except Exception:
+                    pass
+            raise
 
     return router

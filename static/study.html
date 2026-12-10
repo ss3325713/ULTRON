@@ -498,6 +498,20 @@
                             </div>
                         </div>
 
+                        <div class="mentor-conversation-panel" aria-label="Mentor conversation history">
+                            <div class="mentor-conversation-actions">
+                                <button type="button" id="mentor-conversation-new" class="btn-secondary btn-mini">
+                                    <i class="fa-solid fa-plus" aria-hidden="true"></i> New conversation
+                                </button>
+                                <button type="button" id="mentor-conversation-pin" class="btn-secondary btn-mini" aria-label="Pin or unpin conversation" title="Pin conversation">
+                                    <i class="fa-solid fa-thumbtack" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                            <label class="sr-only" for="mentor-conversation-search">Search conversations</label>
+                            <input id="mentor-conversation-search" type="search" class="academia-field" placeholder="Search conversations">
+                            <div id="mentor-conversation-list" class="mentor-conversation-list" role="list" aria-label="Conversation history"></div>
+                            <div id="mentor-conversation-status" class="mentor-conversation-status" aria-live="polite"></div>
+                        </div>
                         <div id="mentor-chat-thread" class="mentor-chat-thread" role="log" aria-live="polite" aria-label="AI Study Mentor conversation"></div>
 
                         <form id="mentor-form" class="mentor-input-form">

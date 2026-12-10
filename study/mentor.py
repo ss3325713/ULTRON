@@ -559,6 +559,7 @@ class StudyMentorService:
         mode: str,
         ctx: Dict[str, Any],
         math_res: Optional[Dict[str, Any]] = None,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
     ) -> str:
         cd = ctx["timers"].get("countdown", {})
         sw = ctx["timers"].get("stopwatch", {})
@@ -617,6 +618,17 @@ class StudyMentorService:
                 f"{math_res.get('reply', '')}\n"
             )
 
+        conversation_context = ""
+        if conversation_history is not None:
+            history = []
+            for item in conversation_history[-12:]:
+                role = str(item.get("role") or "user").upper()
+                content = str(item.get("content") or "").strip()
+                if role in ("USER", "ASSISTANT") and content:
+                    history.append(f"{role}: {content}")
+            if history:
+                conversation_context = "RELEVANT EARLIER MESSAGES IN THIS CONVERSATION:\n" + "\n".join(history) + "\n\n"
+
         return (
             "You are ULTRON's Study Space Mentor — warm, sharp, structured, and grounded in the student's real workspace.\n\n"
             f"ACTIVE CONTEXT:\n"
@@ -631,6 +643,7 @@ class StudyMentorService:
             f"RECENT JOURNAL GAPS:\n{chr(10).join(gap_lines) if gap_lines else '- None flagged.'}\n\n"
             f"TOP REVISION PRIORITIES:\n{chr(10).join(rec_lines) if rec_lines else '- Queue is clear.'}\n"
             f"{math_anchor}\n"
+            f"{conversation_context}"
             f"{mode_instructions}\n\n"
             "Append [[TEACHER_VOICE: <1-3 warm spoken sentences without LaTeX syntax>]] at the very end.\n\n"
             f"STUDENT MESSAGE: {message}\n"
@@ -723,6 +736,7 @@ class StudyMentorService:
         subject_id: Optional[int] = None,
         topic: Optional[str] = None,
         speak: bool = False,
+        conversation_history: Optional[List[Dict[str, str]]] = None,
     ) -> Dict[str, Any]:
         clean_msg = (message or "").strip()
         if not clean_msg:
@@ -791,6 +805,7 @@ class StudyMentorService:
             mode=clean_mode,
             ctx=ctx,
             math_res=math_res,
+            conversation_history=conversation_history,
         )
 
         # 4. Try Gemini primary -> local Ollama fallback

@@ -4,6 +4,7 @@ import asyncio
 import os
 import shutil
 import tempfile
+import time
 import unittest
 
 from fastapi import FastAPI, HTTPException, Request
@@ -53,7 +54,9 @@ class Phase71ConversationTests(unittest.TestCase):
         self.assertEqual([m["role"] for m in started["messages"]], ["user", "assistant"])
         self.assertEqual([m["seq"] for m in started["messages"]], [1, 2])
         self.assertEqual(started["messages"][0]["status"], "saved")
-        self.assertEqual(started["messages"][1]["status"], "generating")
+        self.assertEqual(started["messages"][1]["status"], "saved")
+        self.assertTrue(self.store.claim_generation(conv["id"], started["messages"][1]["id"]))
+        self.assertFalse(self.store.claim_generation(conv["id"], started["messages"][1]["id"]))
 
         retry = self.store.begin_turn(conv["id"], "Explain moles", "client-1")
         self.assertTrue(retry["duplicate"])
@@ -71,6 +74,27 @@ class Phase71ConversationTests(unittest.TestCase):
         recovered = ConversationStore(self.db).get_messages(conv["id"], limit=10)
         self.assertEqual(len(recovered["messages"]), 2)
         self.assertEqual(recovered["messages"][1]["content"], "A mole is a counting unit.")
+
+        second = self.store.begin_turn(conv["id"], "Give me one practice question", "client-2")
+        self.assertEqual(
+            self.store.context_before(conv["id"], second["messages"][0]["seq"]),
+            [{"role": "user", "content": "Explain moles"},
+             {"role": "assistant", "content": "A mole is a counting unit."}],
+        )
+        assistant_id = second["messages"][1]["id"]
+        self.assertTrue(self.store.claim_generation(conv["id"], assistant_id))
+        conn = self.db._get_connection()
+        try:
+            conn.execute(
+                "UPDATE conversation_messages SET updated_at = ? WHERE id = ?",
+                (time.time() - 901, assistant_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        recovered = self.store.get_messages(conv["id"], limit=10)
+        self.assertEqual(recovered["messages"][-1]["status"], "interrupted")
+        self.assertTrue(self.store.claim_generation(conv["id"], assistant_id))
 
     def test_archive_restore_surface_scope_and_soft_delete(self):
         study = self.store.create("study", "Chemistry review")
@@ -95,7 +119,10 @@ class Phase71ConversationTests(unittest.TestCase):
                 raise HTTPException(status_code=401, detail="Authentication required")
             return True
 
-        router = create_conversation_router(require_auth_dep=auth, store=self.store)
+        notifications = []
+        router = create_conversation_router(
+            require_auth_dep=auth, store=self.store, notify=notifications.append
+        )
         self.assertEqual(len(router.routes), 8)
         for route in router.routes:
             self.assertEqual(len(route.dependencies), 1)
@@ -111,12 +138,15 @@ class Phase71ConversationTests(unittest.TestCase):
                                             json={"surface": "main", "title": "Math"})
                 self.assertEqual(created.status_code, 200)
                 conversation_id = created.json()["id"]
+                self.assertEqual(notifications[-1]["type"], "conversation_changed")
+                self.assertEqual(notifications[-1]["surface"], "main")
                 posted = await client.post(
                     f"/api/conversations/{conversation_id}/turns", headers=headers,
                     json={"content": "What is a mole?", "idempotency_key": "turn-1", "owner_id": "attacker"},
                 )
                 self.assertEqual(posted.status_code, 200)
                 self.assertNotIn("owner_key", posted.json()["messages"][0])
+                self.assertEqual(notifications[-1]["conversation_id"], conversation_id)
 
         asyncio.run(exercise_api())
 
