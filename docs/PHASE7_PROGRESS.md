@@ -4,7 +4,7 @@ Updated: 2026-12-13
 
 ## Current phase
 
-**Phase 7.3 — Automatic learning memory and shared AI context: implemented locally; verification complete (4/4 tests pass). Ready to commit.**
+**Phase 7.3 — Automatic learning memory and shared AI context: committed as `b21aa48` (`STUDY-009`).**
 
 ## Completed
 
@@ -44,7 +44,7 @@ Updated: 2026-12-13
 
 - Branch: `master`.
 - Starting commit: `f5a1c3f`.
-- Phase 7.2 commit: `c19b8cb`; Phase 7.3 changes are uncommitted and verified.
+- Phase 7.2 commit: `c19b8cb`; Phase 7.3 commit: `b21aa48` (`STUDY-009`).
 - Existing untracked `.agents/` and `.codex-attachments/` are preserved.
 - Changes have not been pushed; Render deployment has not been triggered.
 
