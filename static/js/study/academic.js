@@ -1,8 +1,9 @@
 // Academic Hierarchy & Adaptive Learning - Client-side Module
 // Phase 7.4: Customizable goal/exam/node tree with evidence-based mastery
 
+'use strict';
+
 export function initAcademicController(opts = {}) {
-    'use strict';
 
     // ===== State =====
     let state = {
@@ -63,7 +64,8 @@ export function initAcademicController(opts = {}) {
     // ===== Subject Loading =====
     async function loadSubjects() {
         try {
-            state.subjects = await api('/api/study/subjects');
+            const res = await api('/api/study/subjects');
+            state.subjects = Array.isArray(res.subjects) ? res.subjects : Array.isArray(res) ? res : [];
             populateSubjectSelects();
         } catch (e) { console.error('Failed to load subjects:', e); }
     }
@@ -220,7 +222,7 @@ export function initAcademicController(opts = {}) {
             e.preventDefault();
             await createGoal({
                 title: dom.goalTitle.value,
-                exam_name: dom.goalExamName.value || null,
+                exam_name: dom.goalExamName.value || "",
                 subject_id: dom.goalSubject.value ? parseInt(dom.goalSubject.value) : null,
                 exam_date: dom.goalExamDate.value || null,
                 target_date: dom.goalTargetDate.value || null,
