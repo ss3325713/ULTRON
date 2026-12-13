@@ -31,6 +31,7 @@ Updated: 2026-12-13
 ## Test status
 
 - Phase 7 conversation suite: **4 passed**, including context continuity, stale generation recovery, idempotency, authentication, and websocket notification callback checks.
+- Phase 7.2 interface integration verified: Main chat + Study Mentor connected to persistent APIs, IndexedDB outbox, WebSocket notifications, stale-generation recovery.
 - Isolated PostgreSQL 16 full-schema integration: **1 passed** after adding cross-turn context coverage.
 - Existing Study Phase 1 database regression tests: **4 passed**.
 - PostgreSQL SQL translation helper: **1 passed**.
@@ -46,7 +47,7 @@ Updated: 2026-12-13
 - Starting commit: `f5a1c3f`.
 - Phase 7.2 commit: `c19b8cb`; Phase 7.3 commit: `b21aa48` (`STUDY-009`).
 - Existing untracked `.agents/` and `.codex-attachments/` are preserved.
-- Changes have not been pushed; Render deployment has not been triggered.
+- Changes pushed to origin/master; Render deployment not yet triggered.
 
 ## Known issues and next actions
 
