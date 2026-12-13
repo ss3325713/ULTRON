@@ -8,6 +8,7 @@ Notice: Gemini/Ollama availability is strictly decoupled from deterministic time
 import asyncio
 import base64
 import json
+import logging
 from typing import Any, Callable, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -48,6 +49,7 @@ from study.repository import StudyRepository, local_day_key
 from study.study_engine import StudyEngine, calculate_sm2
 
 MAX_B64_JSON_BYTES = int(MAX_BG_BYTES * 1.45) + 4096
+logger = logging.getLogger("ultron.study.router")
 
 
 def create_study_router(
@@ -61,6 +63,7 @@ def create_study_router(
     mentor: Optional[Any] = None,
     conversation_store: Optional[Any] = None,
     conversation_notify: Optional[Callable[[Dict[str, Any]], Any]] = None,
+    learning_memory: Optional[Any] = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/study", tags=["study_space"], dependencies=[Depends(require_auth_dep)])
 
@@ -715,6 +718,14 @@ def create_study_router(
                 )
                 if conversation_notify:
                     conversation_notify({"type": "conversation_changed", "conversation_id": req.conversation_id, "surface": "study"})
+                if learning_memory:
+                    try:
+                        learning_memory.observe_turn(
+                            text=req.message, surface="study", conversation_id=req.conversation_id,
+                            message_id=turn["user"]["id"],
+                        )
+                    except Exception:
+                        logger.exception("Could not save candidate learning memories for Study conversation")
             return result
         except KeyError as e:
             raise HTTPException(status_code=404, detail=str(e))

@@ -144,6 +144,10 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
     const conversationSearchEl = document.getElementById('mentor-conversation-search');
     const newConversationBtn = document.getElementById('mentor-conversation-new');
     const pinConversationBtn = document.getElementById('mentor-conversation-pin');
+    const memoryListEl = document.getElementById('mentor-memory-list');
+    const memoryFilterEl = document.getElementById('mentor-memory-filter');
+    const memoryRefreshBtn = document.getElementById('mentor-memory-refresh');
+    let learningMemories = [];
 
     function setVoiceStatus(text, isError = false) {
         if (!voiceStatusEl) return;
@@ -520,6 +524,76 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
             setConversationStatus(err.message || 'Conversation history is unavailable.', true);
         }
     }
+
+    function renderLearningMemories() {
+        if (!memoryListEl) return;
+        if (!learningMemories.length) {
+            memoryListEl.innerHTML = '<div class="mentor-memory-empty">No saved learning memories in this view.</div>';
+            return;
+        }
+        memoryListEl.innerHTML = learningMemories.map((memory) => {
+            const date = memory.updated_at ? new Date(memory.updated_at * 1000).toLocaleDateString() : '';
+            return `
+                <article class="mentor-memory-item" data-memory-row="${escapeHtml(memory.id)}">
+                    <div class="mentor-memory-meta">
+                        <span>${escapeHtml(memory.memory_type.replaceAll('_', ' '))}</span>
+                        <span>From ${escapeHtml(memory.source_surface)} · confidence ${Math.round(Number(memory.confidence) * 100)}%${date ? ` · ${escapeHtml(date)}` : ''}</span>
+                    </div>
+                    <label class="sr-only" for="memory-content-${escapeHtml(memory.id)}">Memory text</label>
+                    <textarea id="memory-content-${escapeHtml(memory.id)}" maxlength="240" rows="2">${escapeHtml(memory.content)}</textarea>
+                    <div class="mentor-memory-item-actions">
+                        <label class="sr-only" for="memory-status-${escapeHtml(memory.id)}">Memory status</label>
+                        <select id="memory-status-${escapeHtml(memory.id)}" class="academia-field">
+                            <option value="active" ${memory.status === 'active' ? 'selected' : ''}>Use in AI context</option>
+                            <option value="review" ${memory.status === 'review' ? 'selected' : ''}>Needs review</option>
+                            <option value="dismissed" ${memory.status === 'dismissed' ? 'selected' : ''}>Dismissed</option>
+                        </select>
+                        <button type="button" class="btn-secondary btn-mini" data-memory-save="${escapeHtml(memory.id)}">Save</button>
+                        <button type="button" class="btn-secondary btn-mini" data-memory-delete="${escapeHtml(memory.id)}" aria-label="Delete memory">Delete</button>
+                    </div>
+                </article>
+            `;
+        }).join('');
+    }
+
+    async function refreshLearningMemories() {
+        if (!memoryListEl) return;
+        memoryListEl.innerHTML = '<div class="mentor-memory-empty">Loading learning memory…</div>';
+        try {
+            const status = memoryFilterEl ? memoryFilterEl.value : 'all';
+            const result = await apiRequest(`/api/learning-memories?status=${encodeURIComponent(status)}`);
+            learningMemories = result.memories || [];
+            renderLearningMemories();
+        } catch (err) {
+            memoryListEl.innerHTML = `<div class="mentor-memory-empty is-error">${escapeHtml(err.message || 'Learning memory could not be loaded.')}</div>`;
+        }
+    }
+
+    if (memoryListEl) memoryListEl.addEventListener('click', async (ev) => {
+        const save = ev.target.closest('[data-memory-save]');
+        const remove = ev.target.closest('[data-memory-delete]');
+        const memoryId = (save || remove)?.dataset.memorySave || (remove ? remove.dataset.memoryDelete : '');
+        if (!memoryId) return;
+        try {
+            if (remove) {
+                await apiRequest(`/api/learning-memories/${encodeURIComponent(memoryId)}`, {method: 'DELETE'});
+                showToast('Learning memory deleted.', 2400);
+            } else {
+                const row = memoryListEl.querySelector(`[data-memory-row="${CSS.escape(memoryId)}"]`);
+                const content = row.querySelector('textarea').value;
+                const status = row.querySelector('select').value;
+                await apiRequest(`/api/learning-memories/${encodeURIComponent(memoryId)}`, {
+                    method: 'PATCH', json: {content, status},
+                });
+                showToast('Learning memory updated.', 2400);
+            }
+            await refreshLearningMemories();
+        } catch (err) {
+            showToast(err.message || 'Learning memory could not be updated.', 3200);
+        }
+    });
+    if (memoryFilterEl) memoryFilterEl.addEventListener('change', refreshLearningMemories);
+    if (memoryRefreshBtn) memoryRefreshBtn.addEventListener('click', refreshLearningMemories);
 
     async function loadConversation(conversationId) {
         if (!conversationId || conversationId.startsWith('local-')) return;
@@ -1091,6 +1165,7 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
     syncContextBanner();
     renderRecommendations();
     renderChatThread();
+    refreshLearningMemories();
     initializeConversationHistory().catch((err) => setConversationStatus(err.message || 'History could not be loaded.', true));
 
     return {
@@ -1103,6 +1178,7 @@ export function initMentorController({ getTimerContext, applyTimers, onFocusSele
                 await loadConversation(conversationId);
             }
         },
+        refreshLearningMemories,
         stopVoice: () => teardownRecognition({ abort: true }),
     };
 }

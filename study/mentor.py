@@ -8,10 +8,13 @@ verification, and a rich zero-500 offline mentor fallback.
 
 import re
 import sqlite3
+import logging
 from typing import Any, Dict, List, Optional
 
 from config import ENABLE_OLLAMA, OLLAMA_MODEL, ULTRON_DEPLOYMENT_MODE
 from study.repository import local_day_key
+
+logger = logging.getLogger("ultron.study.mentor")
 
 VALID_MENTOR_MODES = ("explain", "doubt", "revision", "quiz")
 
@@ -628,6 +631,15 @@ class StudyMentorService:
                     history.append(f"{role}: {content}")
             if history:
                 conversation_context = "RELEVANT EARLIER MESSAGES IN THIS CONVERSATION:\n" + "\n".join(history) + "\n\n"
+        memory_context = ""
+        learning_memory = getattr(self.brain, "learning_memory", None)
+        if learning_memory:
+            try:
+                saved_memories = learning_memory.prompt_context(message)
+                if saved_memories:
+                    memory_context = saved_memories + "\n\n"
+            except Exception:
+                logger.warning("Learning memory retrieval failed; continuing without it", exc_info=True)
 
         return (
             "You are ULTRON's Study Space Mentor — warm, sharp, structured, and grounded in the student's real workspace.\n\n"
@@ -643,6 +655,7 @@ class StudyMentorService:
             f"RECENT JOURNAL GAPS:\n{chr(10).join(gap_lines) if gap_lines else '- None flagged.'}\n\n"
             f"TOP REVISION PRIORITIES:\n{chr(10).join(rec_lines) if rec_lines else '- Queue is clear.'}\n"
             f"{math_anchor}\n"
+            f"{memory_context}"
             f"{conversation_context}"
             f"{mode_instructions}\n\n"
             "Append [[TEACHER_VOICE: <1-3 warm spoken sentences without LaTeX syntax>]] at the very end.\n\n"

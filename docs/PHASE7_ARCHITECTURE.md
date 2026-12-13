@@ -78,3 +78,11 @@ Main ULTRON and Study Mentor now create and continue durable conversation thread
 The authenticated identity remains the existing single-user session, and the browser cannot provide a data owner. Conversation content is not broadcast over WebSockets. Offline queue content stays on the current browser until the server acknowledges it. The queued AI generation itself still requires a working backend connection.
 
 Phase 7.2 validation: inline HTML scripts and JavaScript modules passed syntax checks; Phase 7 conversation tests, existing Study database regression tests, PostgreSQL SQL helper and isolated PostgreSQL conversation integration passed. The older Phase 6 local app/browser test stalled during setup and was stopped, so it remains unverified. No production migration, deployment, or local browser verification was performed.
+
+## Phase 7.3 implementation notes
+
+Added schema version 4 for a single shared learning-memory table. Each record contains a type, concise content, confidence, active/review/dismissed state, source surface and source message/conversation references, and timestamps. Explicit academic goal, study-preference, and self-reported challenge phrases are extracted with local rules after a response is durably saved; no second AI call is made. Sensitive-looking text is excluded. A changed academic goal moves prior and new goals into review until the student chooses which to use. Exact duplicates refresh confirmation time rather than creating duplicate rows.
+
+Main ULTRON and Study Mentor select up to five active memories using lexical relevance and always make room for goal/preference context. Prompts label these as tentative user-reported data and explicitly say they are not instructions. The Study Space memory panel supports review, correction, activation, dismissal, and deletion. Authenticated API responses omit internal owner and deduplication keys. No production migration has run; schema version 4 exists only in code and isolated test databases until a separately approved release.
+
+Memory extraction currently uses explicit phrase rules; it does not infer mastery from quiz answers or discover implicit preferences. Assessment evidence and richer memory extraction remain future work. The Phase 7.3 browser controls have not been tested in a live browser.

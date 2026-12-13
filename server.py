@@ -65,6 +65,7 @@ from study.gamification import GamificationService
 from study.mentor import StudyMentorService
 from study.router import create_study_router
 from study.conversations import ConversationStore, create_conversation_router
+from study.learning_memory import LearningMemoryService, create_learning_memory_router
 
 logger = logging.getLogger("ultron.server")
 
@@ -85,6 +86,8 @@ study_mentor = StudyMentorService(
     speaker=speaker,
 )
 conversation_store = ConversationStore(db)
+learning_memory = LearningMemoryService(db)
+brain.learning_memory = learning_memory
 brain.scheduler.set_dependencies(brain.executor, speaker)
 brain.mode_manager.set_dependencies(speaker=speaker)
 brain.set_vision_detector(vision)
@@ -963,6 +966,13 @@ async def chat_stream_endpoint(req: ChatRequest):
                                 req.conversation_id, req.assistant_message_id, result.get("reply", full_raw), "completed"
                             )
                             threadsafe_broadcast({"type": "conversation_changed", "conversation_id": req.conversation_id, "surface": "main"})
+                            try:
+                                learning_memory.observe_turn(
+                                    text=req.message, surface="main", conversation_id=req.conversation_id,
+                                    message_id=conversation_turn["user"]["id"],
+                                )
+                            except Exception:
+                                logger.exception("Could not save candidate learning memories for Main conversation")
 
                         if utt_id:
                             if defer_speech or not full_raw:
@@ -1118,9 +1128,11 @@ app.include_router(
         mentor=study_mentor,
         conversation_store=conversation_store,
         conversation_notify=threadsafe_broadcast,
+        learning_memory=learning_memory,
     )
 )
 app.include_router(create_conversation_router(require_auth_dep=require_auth, store=conversation_store, notify=threadsafe_broadcast))
+app.include_router(create_learning_memory_router(require_auth_dep=require_auth, service=learning_memory))
 
 
 @app.websocket("/ws")

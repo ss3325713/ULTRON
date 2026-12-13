@@ -7,6 +7,7 @@ Maintains emotional resonance, study guidance, and proactive intervention prompt
 import re
 import time
 import threading
+import logging
 from contextlib import contextmanager
 import httpx
 from typing import Dict, Any, List, Optional
@@ -30,6 +31,8 @@ from system.scheduler import TaskScheduler, parse_duration_seconds
 from study.resources import StudyResourceFetcher
 from study.study_engine import StudyEngine
 from study.math_solver import SymPyMathSolver
+
+logger = logging.getLogger("ultron.brain")
 
 
 SYSTEM_PERSONA = f"""You are ULTRON, a personal AI companion, study mentor, trusted friend, and active system operator for {USER_NAME}.
@@ -63,6 +66,7 @@ class UltronBrain:
         self.study_engine = StudyEngine(self.db, self.resources)
         self.math_solver = SymPyMathSolver()
         self._history_local = threading.local()
+        self.learning_memory = None
         self.vision_detector = None
         self.api_key = GEMINI_API_KEY
         self.model = GEMINI_MODEL
@@ -931,6 +935,12 @@ class UltronBrain:
             {"role": c["role"], "content": c["message"]} for c in recent_chats
         ]
         learner_ctx = self.learner.get_learner_context_for_prompt()
+        memory_ctx = ""
+        if self.learning_memory:
+            try:
+                memory_ctx = self.learning_memory.prompt_context(user_message)
+            except Exception:
+                logger.warning("Learning memory retrieval failed; continuing without it", exc_info=True)
         mode_state = self.mode_manager.get_state()
 
         sensory_info = [
@@ -957,6 +967,7 @@ class UltronBrain:
             f"{SYSTEM_PERSONA}\n\n"
             f"{extra_guidance}"
             f"=== CURRENT USER PROFILE ===\n{learner_ctx}\n\n"
+            f"=== SHARED LEARNING MEMORY ===\n{memory_ctx or '- No saved learning memories.'}\n\n"
             f"=== REAL-TIME SENSORY & MODE STATUS ===\n{chr(10).join(sensory_info)}\n\n"
             f"=== RECENT CHAT HISTORY ===\n"
         )

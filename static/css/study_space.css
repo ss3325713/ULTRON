@@ -1664,6 +1664,52 @@ select:focus-visible {
   padding: 0.25rem 0 0.5rem;
 }
 
+.mentor-memory-panel {
+  margin: 0.55rem 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 0.85rem;
+  background: rgba(20, 15, 12, 0.52);
+}
+
+.mentor-memory-panel > summary {
+  cursor: pointer;
+  color: var(--text-parchment);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.mentor-memory-panel > summary span,
+.mentor-memory-help {
+  color: var(--text-muted);
+  font-size: 0.65rem;
+  font-weight: 400;
+}
+
+.mentor-memory-help { margin: 0.45rem 0; }
+.mentor-memory-actions, .mentor-memory-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.mentor-memory-actions select, .mentor-memory-item-actions select { width: auto; min-width: 9rem; }
+.mentor-memory-list { display: grid; gap: 0.5rem; margin-top: 0.55rem; }
+.mentor-memory-item {
+  padding: 0.6rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 0.7rem;
+  background: rgba(9, 8, 7, 0.42);
+}
+.mentor-memory-meta { display: flex; justify-content: space-between; gap: 0.5rem; color: var(--text-muted); font-size: 0.62rem; text-transform: capitalize; }
+.mentor-memory-item textarea {
+  width: 100%; margin: 0.35rem 0; padding: 0.45rem 0.55rem; resize: vertical;
+  border: 1px solid var(--border-soft); border-radius: 0.55rem; color: var(--text-parchment);
+  background: rgba(0, 0, 0, 0.24); font-size: 0.72rem;
+}
+.mentor-memory-empty { padding: 0.6rem; color: var(--text-muted); font-size: 0.7rem; }
+.mentor-memory-empty.is-error { color: #e8aaa0; }
+
 .mentor-prompt-chip {
   border: 1px dashed rgba(217, 155, 67, 0.34);
   background: rgba(28, 21, 16, 0.72);

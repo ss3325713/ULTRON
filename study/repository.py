@@ -31,7 +31,7 @@ from memory.db_backend import (
     is_postgres_conn,
 )
 
-STUDY_SCHEMA_VERSION = 3
+STUDY_SCHEMA_VERSION = 4
 
 DEFAULT_STUDY_PREFS: Dict[str, Any] = {
     "active_background_id": "builtin_library_lamp",
@@ -389,6 +389,27 @@ class StudyRepository:
                     ON conversations(owner_key, surface, deleted_at, archived, updated_at DESC, id DESC);
                 CREATE INDEX IF NOT EXISTS idx_conversation_messages_page
                     ON conversation_messages(conversation_id, seq DESC);
+
+                CREATE TABLE IF NOT EXISTS learning_memories (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    memory_type TEXT NOT NULL CHECK (memory_type IN ('academic_goal', 'learning_preference', 'knowledge_gap')),
+                    content TEXT NOT NULL,
+                    memory_key TEXT NOT NULL,
+                    source_surface TEXT NOT NULL CHECK (source_surface IN ('main', 'study')),
+                    source_conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+                    source_message_id TEXT REFERENCES conversation_messages(id) ON DELETE SET NULL,
+                    confidence REAL NOT NULL DEFAULT 0.5 CHECK (confidence >= 0.0 AND confidence <= 1.0),
+                    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'review', 'dismissed', 'superseded')),
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    last_confirmed_at REAL NOT NULL,
+                    user_edited INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE (owner_key, memory_key)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_learning_memories_owner_status
+                    ON learning_memories(owner_key, status, memory_type, updated_at DESC);
                 """
             # 1. Parent catalog tables first (so foreign keys resolve cleanly)
             conn.executescript(ddl_sqlite_to_postgres(ddl_parent) if pg else ddl_parent)

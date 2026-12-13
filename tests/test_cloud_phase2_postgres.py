@@ -162,6 +162,7 @@ class CloudPhase2PostgresTests(unittest.TestCase):
         from study.backgrounds import BackgroundManager
         from study.conversations import ConversationStore
         from study.gamification import GamificationService
+        from study.learning_memory import LearningMemoryService
         from study.mentor import StudyMentorService
         from study.repository import StudyRepository, local_day_key
         from study.study_engine import StudyEngine
@@ -176,7 +177,7 @@ class CloudPhase2PostgresTests(unittest.TestCase):
                     health = repo.apply_migrations()
                     self.assertTrue(health["ok"])
                     self.assertEqual(health["dialect"], "postgresql")
-                    self.assertEqual(health["user_version"], 3)
+                    self.assertEqual(health["user_version"], 4)
 
                     # MemoryDB core methods
                     db.add_chat("user", "Hello Postgres?", "curious", {"src": "test"})
@@ -200,6 +201,13 @@ class CloudPhase2PostgresTests(unittest.TestCase):
                         [{"role": "user", "content": "Retain this turn"},
                          {"role": "assistant", "content": "Saved response"}],
                     )
+                    learning_memory = LearningMemoryService(db)
+                    saved_memory = learning_memory.observe_turn(
+                        text="My goal is JEE 2028.", surface="study",
+                        conversation_id=conversation["id"], message_id=turn["messages"][0]["id"],
+                    )
+                    self.assertEqual(saved_memory[0]["memory_type"], "academic_goal")
+                    self.assertEqual(len(learning_memory.list_memories("active")), 1)
 
                     db.register_tool("unit_calc", "test tool", "/tmp/calc.py")
                     db.register_tool("unit_calc", "updated tool", "/tmp/calc2.py")

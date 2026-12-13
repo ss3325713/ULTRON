@@ -512,6 +512,21 @@
                             <div id="mentor-conversation-list" class="mentor-conversation-list" role="list" aria-label="Conversation history"></div>
                             <div id="mentor-conversation-status" class="mentor-conversation-status" aria-live="polite"></div>
                         </div>
+                        <details class="mentor-memory-panel">
+                            <summary>Learning memory <span>Review what ULTRON remembers across Main and Study.</span></summary>
+                            <div class="mentor-memory-help">ULTRON saves clear academic goals, learning preferences, and self-reported study challenges. These are tentative notes; review, correct, or remove them anytime.</div>
+                            <div class="mentor-memory-actions">
+                                <label class="sr-only" for="mentor-memory-filter">Memory status</label>
+                                <select id="mentor-memory-filter" class="academia-field">
+                                    <option value="all">All memories</option>
+                                    <option value="active">Used in AI context</option>
+                                    <option value="review">Needs review</option>
+                                    <option value="dismissed">Dismissed</option>
+                                </select>
+                                <button type="button" id="mentor-memory-refresh" class="btn-secondary btn-mini">Refresh</button>
+                            </div>
+                            <div id="mentor-memory-list" class="mentor-memory-list" aria-live="polite"></div>
+                        </details>
                         <div id="mentor-chat-thread" class="mentor-chat-thread" role="log" aria-live="polite" aria-label="AI Study Mentor conversation"></div>
 
                         <form id="mentor-form" class="mentor-input-form">
