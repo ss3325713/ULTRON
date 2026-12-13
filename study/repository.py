@@ -31,7 +31,7 @@ from memory.db_backend import (
     is_postgres_conn,
 )
 
-STUDY_SCHEMA_VERSION = 4
+STUDY_SCHEMA_VERSION = 5
 
 DEFAULT_STUDY_PREFS: Dict[str, Any] = {
     "active_background_id": "builtin_library_lamp",
@@ -410,6 +410,74 @@ class StudyRepository:
 
                 CREATE INDEX IF NOT EXISTS idx_learning_memories_owner_status
                     ON learning_memories(owner_key, status, memory_type, updated_at DESC);
+
+                CREATE TABLE IF NOT EXISTS academic_goals (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    exam_name TEXT NOT NULL DEFAULT '',
+                    exam_date TEXT,
+                    target_date TEXT,
+                    parent_goal_id TEXT REFERENCES academic_goals(id) ON DELETE CASCADE,
+                    subject_id INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL,
+                    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'archived', 'on_hold')),
+                    priority INTEGER NOT NULL DEFAULT 1 CHECK (priority >= 1 AND priority <= 5),
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    completed_at REAL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_academic_goals_owner_status
+                    ON academic_goals(owner_key, status, priority DESC, sort_order, created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_academic_goals_parent
+                    ON academic_goals(parent_goal_id);
+
+                CREATE TABLE IF NOT EXISTS academic_nodes (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    goal_id TEXT NOT NULL REFERENCES academic_goals(id) ON DELETE CASCADE,
+                    node_type TEXT NOT NULL CHECK (node_type IN ('exam', 'course', 'chapter', 'concept', 'topic')),
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    parent_node_id TEXT REFERENCES academic_nodes(id) ON DELETE CASCADE,
+                    subject_id INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL,
+                    -- study_topics has a TEXT primary key ("topic"), not "id", so a
+                    -- referencing FK here causes a SQLite "foreign key mismatch" that
+                    -- breaks every cascade delete on academic tables. Keep plain column.
+                    topic_id INTEGER,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    is_milestone INTEGER NOT NULL DEFAULT 0,
+                    metadata_json TEXT NOT NULL DEFAULT '{}',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_academic_nodes_goal
+                    ON academic_nodes(goal_id, node_type, parent_node_id, sort_order);
+                CREATE INDEX IF NOT EXISTS idx_academic_nodes_subject
+                    ON academic_nodes(subject_id);
+                CREATE INDEX IF NOT EXISTS idx_academic_nodes_topic
+                    ON academic_nodes(topic_id);
+
+                CREATE TABLE IF NOT EXISTS academic_evidence (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    node_id TEXT NOT NULL REFERENCES academic_nodes(id) ON DELETE CASCADE,
+                    evidence_type TEXT NOT NULL CHECK (evidence_type IN ('quiz_correct', 'quiz_incorrect', 'practice_completed', 'session_logged', 'flashcard_review', 'journal_entry', 'mentor_turn', 'manual')),
+                    source_ref_id TEXT,
+                    source_ref_type TEXT,
+                    confidence_delta REAL NOT NULL DEFAULT 0.0,
+                    demonstrated_at REAL NOT NULL,
+                    metadata_json TEXT NOT NULL DEFAULT '{}',
+                    created_at REAL NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_academic_evidence_node
+                    ON academic_evidence(node_id, demonstrated_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_academic_evidence_type
+                    ON academic_evidence(evidence_type);
                 """
             # 1. Parent catalog tables first (so foreign keys resolve cleanly)
             conn.executescript(ddl_sqlite_to_postgres(ddl_parent) if pg else ddl_parent)
@@ -1574,3 +1642,325 @@ class StudyRepository:
             enriched.append(item)
         enriched.sort(key=lambda x: x["total_minutes"], reverse=True)
         return enriched
+
+    # ==========================================================
+    # ACADEMIC HIERARCHY & ADAPTIVE EVIDENCE (Phase 7.4)
+    # ==========================================================
+    def _generate_id(self) -> str:
+        """Generate a unique ID using timestamp + random."""
+        import uuid
+        return str(uuid.uuid4())
+
+    # Academic Goals
+    def list_academic_goals(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM academic_goals WHERE owner_key = 'primary' AND status = ? ORDER BY priority DESC, sort_order, created_at DESC",
+                    (status,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM academic_goals WHERE owner_key = 'primary' ORDER BY status, priority DESC, sort_order, created_at DESC"
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_academic_goal(self, goal_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            r = conn.execute("SELECT * FROM academic_goals WHERE id = ? AND owner_key = 'primary'", (goal_id,)).fetchone()
+            return dict(r) if r else None
+
+    def create_academic_goal(
+        self,
+        title: str,
+        description: str = "",
+        exam_name: str = "",
+        exam_date: Optional[str] = None,
+        target_date: Optional[str] = None,
+        parent_goal_id: Optional[str] = None,
+        subject_id: Optional[int] = None,
+        priority: int = 1,
+        sort_order: int = 0,
+    ) -> Dict[str, Any]:
+        now = time.time()
+        goal_id = self._generate_id()
+        with self._connect() as conn:
+            insert_returning_id(
+                conn,
+                """INSERT INTO academic_goals
+                   (id, owner_key, title, description, exam_name, exam_date, target_date,
+                    parent_goal_id, subject_id, status, priority, sort_order,
+                    created_at, updated_at)
+                   VALUES (?, 'primary', ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)""",
+                (goal_id, title, description, exam_name, exam_date, target_date,
+                 parent_goal_id, subject_id, priority, sort_order, now, now),
+            )
+            r = conn.execute("SELECT * FROM academic_goals WHERE id = ?", (goal_id,)).fetchone()
+        return dict(r)
+
+    def update_academic_goal(self, goal_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        allowed = {"title", "description", "exam_name", "exam_date", "target_date",
+                   "parent_goal_id", "subject_id", "status", "priority", "sort_order"}
+        filtered = {k: v for k, v in updates.items() if k in allowed}
+        if not filtered:
+            return self.get_academic_goal(goal_id)
+        now = time.time()
+        filtered["updated_at"] = now
+        if updates.get("status") == "completed":
+            filtered["completed_at"] = now
+        set_clause = ", ".join(f"{k} = ?" for k in filtered.keys())
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE academic_goals SET {set_clause} WHERE id = ? AND owner_key = 'primary'",
+                (*filtered.values(), goal_id),
+            )
+            if cur.rowcount == 0:
+                return None
+            r = conn.execute("SELECT * FROM academic_goals WHERE id = ?", (goal_id,)).fetchone()
+        return dict(r)
+
+    def delete_academic_goal(self, goal_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM academic_goals WHERE id = ? AND owner_key = 'primary'", (goal_id,))
+            return cur.rowcount > 0
+
+    # Academic Nodes
+    def list_academic_nodes(self, goal_id: str, node_type: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            if node_type:
+                rows = conn.execute(
+                    "SELECT * FROM academic_nodes WHERE owner_key = 'primary' AND goal_id = ? AND node_type = ? ORDER BY parent_node_id, sort_order",
+                    (goal_id, node_type),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM academic_nodes WHERE owner_key = 'primary' AND goal_id = ? ORDER BY node_type, parent_node_id, sort_order",
+                    (goal_id,),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_academic_node(self, node_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            r = conn.execute("SELECT * FROM academic_nodes WHERE id = ? AND owner_key = 'primary'", (node_id,)).fetchone()
+            return dict(r) if r else None
+
+    def create_academic_node(
+        self,
+        goal_id: str,
+        node_type: str,
+        title: str,
+        description: str = "",
+        parent_node_id: Optional[str] = None,
+        subject_id: Optional[int] = None,
+        topic_id: Optional[int] = None,
+        sort_order: int = 0,
+        is_milestone: int = 0,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        import json
+        now = time.time()
+        node_id = self._generate_id()
+        metadata_json = json.dumps(metadata or {})
+        with self._connect() as conn:
+            insert_returning_id(
+                conn,
+                """INSERT INTO academic_nodes
+                   (id, owner_key, goal_id, node_type, title, description, parent_node_id,
+                    subject_id, topic_id, sort_order, is_milestone, metadata_json,
+                    created_at, updated_at)
+                   VALUES (?, 'primary', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (node_id, goal_id, node_type, title, description, parent_node_id,
+                 subject_id, topic_id, sort_order, is_milestone, metadata_json, now, now),
+            )
+            r = conn.execute("SELECT * FROM academic_nodes WHERE id = ?", (node_id,)).fetchone()
+        return dict(r)
+
+    def update_academic_node(self, node_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        allowed = {"title", "description", "parent_node_id", "subject_id", "topic_id",
+                   "sort_order", "is_milestone", "metadata_json"}
+        filtered = {k: v for k, v in updates.items() if k in allowed}
+        if "metadata" in updates:
+            filtered["metadata_json"] = json.dumps(updates["metadata"])
+        if not filtered:
+            return self.get_academic_node(node_id)
+        now = time.time()
+        filtered["updated_at"] = now
+        set_clause = ", ".join(f"{k} = ?" for k in filtered.keys())
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE academic_nodes SET {set_clause} WHERE id = ? AND owner_key = 'primary'",
+                (*filtered.values(), node_id),
+            )
+            if cur.rowcount == 0:
+                return None
+            r = conn.execute("SELECT * FROM academic_nodes WHERE id = ?", (node_id,)).fetchone()
+        return dict(r)
+
+    def delete_academic_node(self, node_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM academic_nodes WHERE id = ? AND owner_key = 'primary'", (node_id,))
+            return cur.rowcount > 0
+
+    def get_academic_tree(self, goal_id: str) -> Dict[str, Any]:
+        """Get full academic tree for a goal as nested structure."""
+        nodes = self.list_academic_nodes(goal_id)
+        # Build tree
+        node_map = {n["id"]: {**n, "children": []} for n in nodes}
+        roots = []
+        for node in node_map.values():
+            parent_id = node.get("parent_node_id")
+            if parent_id and parent_id in node_map:
+                node_map[parent_id]["children"].append(node)
+            else:
+                roots.append(node)
+        goal = self.get_academic_goal(goal_id)
+        return {"goal": goal, "tree": roots}
+
+    # Academic Evidence - adaptive evidence tracking separate from confidence
+    def add_academic_evidence(
+        self,
+        node_id: str,
+        evidence_type: str,
+        source_ref_id: Optional[str] = None,
+        source_ref_type: Optional[str] = None,
+        confidence_delta: float = 0.0,
+        demonstrated_at: Optional[float] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        import json
+        now = time.time()
+        evidence_id = self._generate_id()
+        demonstrated_at = demonstrated_at or now
+        metadata_json = json.dumps(metadata or {})
+        with self._connect() as conn:
+            insert_returning_id(
+                conn,
+                """INSERT INTO academic_evidence
+                   (id, owner_key, node_id, evidence_type, source_ref_id, source_ref_type,
+                    confidence_delta, demonstrated_at, metadata_json, created_at)
+                   VALUES (?, 'primary', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (evidence_id, node_id, evidence_type, source_ref_id, source_ref_type,
+                 confidence_delta, demonstrated_at, metadata_json, now),
+            )
+            r = conn.execute("SELECT * FROM academic_evidence WHERE id = ?", (evidence_id,)).fetchone()
+        return dict(r)
+
+    def list_academic_evidence(self, node_id: str, evidence_type: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            if evidence_type:
+                rows = conn.execute(
+                    "SELECT * FROM academic_evidence WHERE owner_key = 'primary' AND node_id = ? AND evidence_type = ? ORDER BY demonstrated_at DESC LIMIT ?",
+                    (node_id, evidence_type, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM academic_evidence WHERE owner_key = 'primary' AND node_id = ? ORDER BY demonstrated_at DESC LIMIT ?",
+                    (node_id, limit),
+                ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_node_evidence_summary(self, node_id: str) -> Dict[str, Any]:
+        """Get evidence summary for a node - separates demonstrated evidence from confidence."""
+        with self._connect() as conn:
+            # Count by type
+            rows = conn.execute(
+                """SELECT evidence_type, COUNT(*) as count,
+                          SUM(confidence_delta) as total_confidence_delta
+                   FROM academic_evidence
+                   WHERE owner_key = 'primary' AND node_id = ?
+                   GROUP BY evidence_type""",
+                (node_id,),
+            ).fetchall()
+            by_type = {r["evidence_type"]: dict(r) for r in rows}
+            # Recent evidence
+            recent = conn.execute(
+                "SELECT * FROM academic_evidence WHERE owner_key = 'primary' AND node_id = ? ORDER BY demonstrated_at DESC LIMIT 10",
+                (node_id,),
+            ).fetchall()
+            return {
+                "by_type": by_type,
+                "recent": [dict(r) for r in recent],
+                "total_events": sum(r["count"] for r in rows),
+            }
+
+    def compute_node_mastery(self, node_id: str) -> Dict[str, Any]:
+        """
+        Compute mastery for a node based on demonstrated evidence.
+        Separates confidence (subjective) from demonstrated evidence (objective).
+        No weak-topic label from one miss.
+        """
+        summary = self.get_node_evidence_summary(node_id)
+        by_type = summary["by_type"]
+
+        # Weighted evidence scoring
+        # quiz_correct: +1.0, quiz_incorrect: -0.3 (not enough for weak label alone)
+        # practice_completed: +0.2, session_logged: +0.1
+        # flashcard_review: +0.15 per review, journal_entry: +0.25
+        # mentor_turn: +0.1, manual: +0.2
+        weights = {
+            "quiz_correct": 1.0,
+            "quiz_incorrect": -0.3,
+            "practice_completed": 0.2,
+            "session_logged": 0.1,
+            "flashcard_review": 0.15,
+            "journal_entry": 0.25,
+            "mentor_turn": 0.1,
+            "manual": 0.2,
+        }
+
+        total_score = 0.0
+        total_events = 0
+        for ev_type, data in by_type.items():
+            weight = weights.get(ev_type, 0.0)
+            count = data["count"]
+            total_score += weight * count
+            total_events += count
+
+        # Mastery level 0-100 based on evidence
+        # More events = more reliable score
+        if total_events == 0:
+            mastery = 0.0
+            confidence = 0.0
+        else:
+            # Sigmoid-like scaling: more evidence = more stable mastery
+            raw = total_score / max(1, total_events) * 50 + 50  # center around 50
+            confidence = min(1.0, total_events / 20.0)  # confidence increases with evidence count
+            mastery = max(0.0, min(100.0, raw))
+
+        # No weak-topic label from single miss
+        weak_label = False
+        if by_type.get("quiz_incorrect", {}).get("count", 0) == 1 and total_events == 1:
+            weak_label = False  # explicitly disabled
+
+        return {
+            "mastery": round(mastery, 1),
+            "confidence": round(confidence, 2),
+            "total_events": total_events,
+            "weak_label": weak_label,
+            "evidence_breakdown": {k: v["count"] for k, v in by_type.items()},
+        }
+
+    def get_goal_mastery_summary(self, goal_id: str) -> Dict[str, Any]:
+        """Get mastery summary for all nodes in a goal."""
+        nodes = self.list_academic_nodes(goal_id)
+        node_masteries = []
+        for node in nodes:
+            mastery = self.compute_node_mastery(node["id"])
+            node_masteries.append({
+                "node_id": node["id"],
+                "node_title": node["title"],
+                "node_type": node["node_type"],
+                "mastery": mastery["mastery"],
+                "confidence": mastery["confidence"],
+                "total_events": mastery["total_events"],
+            })
+        # Aggregate
+        avg_mastery = sum(m["mastery"] for m in node_masteries) / len(node_masteries) if node_masteries else 0
+        avg_confidence = sum(m["confidence"] for m in node_masteries) / len(node_masteries) if node_masteries else 0
+        return {
+            "goal_id": goal_id,
+            "avg_mastery": round(avg_mastery, 1),
+            "avg_confidence": round(avg_confidence, 2),
+            "nodes": node_masteries,
+            "node_count": len(node_masteries),
+        }

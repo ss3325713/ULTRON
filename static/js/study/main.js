@@ -11,6 +11,7 @@ import { initJournalNotesController } from './journal_notes.js';
 import { initFlashcardsController } from './flashcards.js';
 import { initAnalyticsController } from './analytics.js';
 import { initMentorController } from './mentor.js';
+import { initAcademicController } from './academic.js';
 
 const DESK_TAB_KEY = 'ultron_study_desk_tab';
 
@@ -49,7 +50,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const bgCtrl = initBackgroundController();
     const ambientCtrl = initAmbientController();
     const deskTabBtns = Array.from(document.querySelectorAll('[data-desk-tab]'));
-    const deskPaneNames = ['subjects', 'tasks', 'planner', 'journal', 'notes', 'flashcards', 'analytics', 'mentor'];
+    const deskPaneNames = ['subjects', 'tasks', 'planner', 'journal', 'notes', 'flashcards', 'analytics', 'mentor', 'academic'];
     let activeDeskTab = localStorage.getItem(DESK_TAB_KEY) || 'subjects';
     if (!deskPaneNames.includes(activeDeskTab)) activeDeskTab = 'subjects';
 
@@ -59,6 +60,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     let flashcardsCtrl = null;
     let analyticsCtrl = null;
     let mentorCtrl = null;
+    let academicCtrl = null;
 
     function switchDeskTab(name) {
         if (!deskPaneNames.includes(name)) return;
@@ -75,6 +77,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
         if (activeDeskTab === 'mentor' && mentorCtrl) {
             mentorCtrl.syncContextBanner();
+        }
+        if (activeDeskTab === 'academic' && academicCtrl) {
+            academicCtrl.refresh();
         }
     }
     deskTabBtns.forEach((btn) => btn.addEventListener('click', () => switchDeskTab(btn.dataset.deskTab)));
@@ -122,6 +127,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         onFocusSelect: handleFocusSelect,
         onNavigateTab: switchDeskTab,
     });
+    academicCtrl = initAcademicController();
 
     async function refreshDashboard() {
         try {
@@ -235,7 +241,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.addEventListener('offline', () => setSocketStatus('offline'));
 
     // Expose safe read-only debug hooks for automated E2E inspection without globals clutter
-    window.__ultronStudy = { fullscreenCtrl, timerCtrl, bgCtrl, analyticsCtrl, mentorCtrl, switchDeskTab };
+    window.__ultronStudy = { fullscreenCtrl, timerCtrl, bgCtrl, analyticsCtrl, mentorCtrl, academicCtrl, switchDeskTab };
 
     await refreshDashboard();
     connectWebSocket();

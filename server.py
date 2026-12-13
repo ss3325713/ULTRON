@@ -66,6 +66,7 @@ from study.mentor import StudyMentorService
 from study.router import create_study_router
 from study.conversations import ConversationStore, create_conversation_router
 from study.learning_memory import LearningMemoryService, create_learning_memory_router
+from study.academic_router import router as academic_router
 
 logger = logging.getLogger("ultron.server")
 
@@ -1133,6 +1134,7 @@ app.include_router(
 )
 app.include_router(create_conversation_router(require_auth_dep=require_auth, store=conversation_store, notify=threadsafe_broadcast))
 app.include_router(create_learning_memory_router(require_auth_dep=require_auth, service=learning_memory))
+app.include_router(academic_router)
 
 
 @app.websocket("/ws")

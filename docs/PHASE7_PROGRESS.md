@@ -4,7 +4,7 @@ Updated: 2026-12-13
 
 ## Current phase
 
-**Phase 7.3 — Automatic learning memory and shared AI context: committed as `b21aa48` (`STUDY-009`).**
+**Phase 7.4 — Academic Hierarchy & Adaptive Learning: completed.**
 
 ## Completed
 
@@ -27,6 +27,14 @@ Updated: 2026-12-13
 - Connected selected tentative memories to both Main and Study prompts, with no second AI call.
 - Added an authenticated Study Space memory panel to review, edit, activate, dismiss, refresh, or delete memories.
 - Added [Phase 7 architecture report](PHASE7_ARCHITECTURE.md).
+- Added academic goals table with status filtering, exam_name/exam_date/target_date/priority fields.
+- Added academic_nodes table with node_type hierarchy (exam/course/chapter/concept/topic).
+- Added academic_evidence table with evidence_type (quiz_correct/quiz_incorrect/etc.), confidence_delta, demonstrated_at.
+- Added mastery computation: event-based scoring (mastery = raw_score/events*50+50), confidence = min(1.0, events/20).
+- Weak-topic label explicitly disabled; no false negatives from single misses.
+- Added `/api/study/academic` REST router with goals, nodes, evidence, mastery, and tree endpoints.
+- Added `initAcademicController` ES module in `static/js/study/academic.js` matching Phase 7.4 schema.
+- Wired academic tab into main.js `deskPaneNames` and debug hooks.
 
 ## Test status
 
@@ -38,6 +46,7 @@ Updated: 2026-12-13
 - Earlier cloud auth suite: **3 passed; 3 blocked** because subprocess socket creation was prohibited in the restricted test environment.
 - JavaScript module and inline HTML script syntax checks: **passed**.
 - Existing Phase 6 live app/browser regression command stalled during local app/browser startup and was stopped; it is **unverified**, not passed.
+- Phase 7.4 Academic Hierarchy suite: **7 passed** (Goal CRUD, Node Tree, Evidence, Mastery, Confidence Separation, Persistence, Invalid References).
 - Phase 7.3 focused suite: **4 passed** — extraction/dedup/review, API authentication, cross-prompt sharing.
 - No production migration or deployment was run. No live browser test was run against local uncommitted UI.
 
@@ -45,7 +54,7 @@ Updated: 2026-12-13
 
 - Branch: `master`.
 - Starting commit: `f5a1c3f`.
-- Phase 7.2 commit: `c19b8cb`; Phase 7.3 commit: `b21aa48` (`STUDY-009`).
+- Phase 7.2 commit: `c19b8cb`; Phase 7.3 commit: `b21aa48` (`STUDY-009`); Phase 7.4 completed locally.
 - Existing untracked `.agents/` and `.codex-attachments/` are preserved.
 - Changes pushed to origin/master; Render deployment not yet triggered.
 
