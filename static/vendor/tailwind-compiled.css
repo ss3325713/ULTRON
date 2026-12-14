@@ -386,9 +386,19 @@ img, video { max-width: 100%; height: auto; }
   .md\:mx-0 { margin-left: 0px; margin-right: 0px; }
   .md\:mx-7 { margin-left: 1.75rem; margin-right: 1.75rem; }
   .md\:flex { display: flex; }
+  .md\:flex-col { flex-direction: column; }
   .md\:flex-row { flex-direction: row; }
+  .md\:items-center { align-items: center; }
+  .md\:max-h-none { max-height: none; }
+  .md\:min-w-0 { min-width: 0px; }
+  .md\:overflow-x-hidden { overflow-x: hidden; }
+  .md\:overflow-y-auto { overflow-y: auto; }
   .md\:p-5 { padding: 1.25rem; }
   .md\:px-7 { padding-left: 1.75rem; padding-right: 1.75rem; }
+  .md\:border-b-0 { border-bottom-width: 0px; }
+  .md\:border-r { border-right-width: 1px; }
+  .md\:w-52 { width: 13rem; }
+  .md\:w-full { width: 100%; }
   .md\:text-left { text-align: left; }
   .md\:text-3xl { font-size: 1.875rem; line-height: 2.25rem; }
   .md\:text-lg { font-size: 1.125rem; line-height: 1.75rem; }
