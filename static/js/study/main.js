@@ -1,6 +1,7 @@
 /* ULTRON Study Space Bootstrap, WebSocket Sync & Keyboard Coordinator */
 
 import { apiRequest, loadCachedDashboard, saveCachedDashboard } from './api.js';
+import { initWorkspaceShell } from '../workspace_shell.js';
 import { initFullscreenController } from './fullscreen.js';
 import { initBackgroundController } from './backgrounds.js';
 import { initAmbientController } from './ambient.js';
@@ -14,6 +15,8 @@ import { initMentorController } from './mentor.js';
 import { initAcademicController } from './academic.js';
 import { initAssessmentsController } from './assessments.js';
 import { initKnowledgeController } from './knowledge.js';
+import { initCalendarController } from './calendar.js';
+import { initYouTubeController } from './youtube.js';
 
 const DESK_TAB_KEY = 'ultron_study_desk_tab';
 
@@ -52,10 +55,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     const bgCtrl = initBackgroundController();
     const ambientCtrl = initAmbientController();
     const deskTabBtns = Array.from(document.querySelectorAll('[data-desk-tab]'));
-    const deskPaneNames = ['subjects', 'tasks', 'planner', 'journal', 'notes', 'flashcards', 'analytics', 'mentor', 'academic', 'assessments', 'library'];
+    const deskPaneNames = ['focus', 'subjects', 'tasks', 'planner', 'journal', 'notes', 'flashcards', 'analytics', 'mentor', 'academic', 'assessments', 'library', 'videos'];
+    const tabLabels = {
+        focus: 'Focus Sanctuary',
+        subjects: 'Subjects & Syllabus',
+        tasks: 'Tasks Board',
+        planner: 'Planner & Google Calendar',
+        notes: 'Notes & Revision Journal',
+        flashcards: 'Flashcards (FSRS)',
+        analytics: 'Analytics & Streaks',
+        mentor: 'AI Study Mentor',
+        academic: 'Goals & Academic Tree',
+        assessments: 'Assessments & Exams',
+        library: 'Knowledge Library',
+        videos: 'YouTube Learning',
+    };
     const urlTab = new URLSearchParams(window.location.search).get('tab') || (window.location.hash ? window.location.hash.replace(/^#/, '') : '');
-    let activeDeskTab = (urlTab && deskPaneNames.includes(urlTab)) ? urlTab : (localStorage.getItem(DESK_TAB_KEY) || 'subjects');
-    if (!deskPaneNames.includes(activeDeskTab)) activeDeskTab = 'subjects';
+    let activeDeskTab = (urlTab && deskPaneNames.includes(urlTab)) ? urlTab : (localStorage.getItem(DESK_TAB_KEY) || 'focus');
+    if (!deskPaneNames.includes(activeDeskTab)) activeDeskTab = 'focus';
+    let shellCtrl = null;
 
     let subjectsCtrl = null;
     let tasksPlannerCtrl = null;
@@ -66,6 +84,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     let academicCtrl = null;
     let assessmentsCtrl = null;
     let knowledgeCtrl = null;
+    let calendarCtrl = null;
+    let youtubeCtrl = null;
 
     function switchNotesSubtab(sub) {
         const target = sub === 'journal' ? 'journal' : 'cornell';
@@ -102,6 +122,9 @@ document.addEventListener('DOMContentLoaded', async () => {
             const pane = document.getElementById(`desk-pane-${p}`);
             if (pane) pane.classList.toggle('hidden', p !== activeDeskTab);
         });
+        const pageTitleEl = document.getElementById('emw-study-page-title');
+        if (pageTitleEl) pageTitleEl.textContent = tabLabels[activeDeskTab] || 'Study Sanctuary';
+        if (shellCtrl) shellCtrl.setMobileRail(false);
         if (activeDeskTab === 'mentor' && mentorCtrl) {
             mentorCtrl.syncContextBanner();
         }
@@ -115,9 +138,26 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (activeDeskTab === 'library' && knowledgeCtrl) {
             knowledgeCtrl.refresh();
         }
+        if (activeDeskTab === 'planner' && calendarCtrl) {
+            calendarCtrl.refresh();
+        }
+        if (activeDeskTab === 'videos' && youtubeCtrl) {
+            youtubeCtrl.refresh();
+            youtubeCtrl.refreshSelectors();
+        }
     }
     deskTabBtns.forEach((btn) => btn.addEventListener('click', () => switchDeskTab(btn.dataset.deskTab)));
+    shellCtrl = initWorkspaceShell({ pageKey: 'study', onNavigateStudyTab: switchDeskTab });
     switchDeskTab(activeDeskTab);
+
+    const clockSrc = document.getElementById('study-clock-display');
+    const miniClock = document.getElementById('emw-mini-clock');
+    if (clockSrc && miniClock) {
+        const syncMiniClock = () => { miniClock.textContent = clockSrc.textContent; };
+        syncMiniClock();
+        new MutationObserver(syncMiniClock).observe(clockSrc, { childList: true, characterData: true, subtree: true });
+        miniClock.addEventListener('click', () => switchDeskTab('focus'));
+    }
 
     const timerCtrl = initTimersController({
         onSessionCommitted: () => refreshDashboard(),
@@ -126,6 +166,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const handleFocusSelect = (ctx) => {
         timerCtrl.setTimerContext(ctx);
         if (mentorCtrl) mentorCtrl.syncContextBanner();
+        switchDeskTab('focus');
         const stage = document.getElementById('focus-room-stage');
         if (stage) stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
@@ -137,6 +178,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (journalNotesCtrl) journalNotesCtrl.refreshSelectors();
             if (analyticsCtrl) analyticsCtrl.rerenderSubjects();
             if (knowledgeCtrl) knowledgeCtrl.refreshSelectors();
+            if (youtubeCtrl) youtubeCtrl.refreshSelectors();
         },
     });
     tasksPlannerCtrl = initTasksPlannerController({
@@ -167,6 +209,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     knowledgeCtrl = initKnowledgeController({
         getSubjects: () => (subjectsCtrl ? subjectsCtrl.getSubjects() : []),
         getTopics: () => (subjectsCtrl ? subjectsCtrl.getTopics() : []),
+    });
+    calendarCtrl = initCalendarController({
+        onCalendarChanged: () => {
+            if (tasksPlannerCtrl) tasksPlannerCtrl.refreshPlanner();
+        },
+    });
+    youtubeCtrl = initYouTubeController({
+        onQuizGenerated: () => {
+            if (assessmentsCtrl) assessmentsCtrl.refresh();
+        },
     });
 
     async function refreshDashboard() {
@@ -242,6 +294,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                     timerCtrl.onPhaseComplete(msg.event);
                 } else if (msg.type === 'conversation_changed' && msg.surface === 'study' && mentorCtrl) {
                     mentorCtrl.refreshConversationEvent(msg.conversation_id).catch(() => {});
+                } else if (msg.surface === 'calendar' && calendarCtrl) {
+                    calendarCtrl.refresh();
+                } else if (msg.surface === 'youtube' && youtubeCtrl) {
+                    youtubeCtrl.refresh();
                 }
             } catch (e) {}
         };

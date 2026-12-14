@@ -74,6 +74,10 @@ from study.knowledge_router import create_knowledge_router
 from study.planner_ai import IntelligentPlannerService
 from study.planner_router import create_planner_automation_router
 from study.unified_dashboard import UnifiedDashboardService
+from study.calendar_service import GoogleCalendarService
+from study.calendar_router import create_calendar_router
+from study.youtube_service import YouTubeLearningService
+from study.youtube_router import create_youtube_router
 
 logger = logging.getLogger("ultron.server")
 
@@ -98,6 +102,16 @@ learning_memory = LearningMemoryService(db)
 assessment_service = AssessmentService(repo=study_repo, brain=brain)
 knowledge_library = KnowledgeLibraryService(repo=study_repo)
 planner_automation = IntelligentPlannerService(repo=study_repo)
+calendar_service = GoogleCalendarService(
+    repo=study_repo,
+    notify=lambda payload: threadsafe_broadcast(payload),
+)
+youtube_service = YouTubeLearningService(
+    repo=study_repo,
+    brain=brain,
+    assessments=assessment_service,
+    notify=lambda payload: threadsafe_broadcast(payload),
+)
 unified_dashboard = UnifiedDashboardService(
     repo=study_repo,
     gamification=study_gamification,
@@ -105,9 +119,11 @@ unified_dashboard = UnifiedDashboardService(
     learning_memory=learning_memory,
     knowledge_library=knowledge_library,
     planner_automation=planner_automation,
+    calendar_service=calendar_service,
 )
 brain.learning_memory = learning_memory
 brain.knowledge_library = knowledge_library
+brain.calendar_service = calendar_service
 brain.unified_dashboard = unified_dashboard
 brain.scheduler.set_dependencies(brain.executor, speaker)
 brain.mode_manager.set_dependencies(speaker=speaker)
@@ -1056,6 +1072,24 @@ async def timer_control_endpoint(req: TimerControlRequest):
     return brain.mode_manager.control_timer(req.action, target=req.target)
 
 
+class ModeSwitchRequest(BaseModel):
+    mode: str
+    subject: Optional[str] = None
+
+
+@app.post("/api/mode", dependencies=[Depends(require_auth)])
+async def mode_switch_endpoint(req: ModeSwitchRequest):
+    target = (req.mode or "companion").strip().lower()
+    if target == "normal":
+        target = "companion"
+    state = brain.mode_manager.set_mode(
+        target,
+        subject=req.subject,
+        trigger_type="ui",
+    )
+    return {"status": "ok", "state": state}
+
+
 class SessionRequest(BaseModel):
     active: bool
     subject: str = "Core Focus"
@@ -1159,6 +1193,8 @@ app.include_router(academic_router)
 app.include_router(create_assessments_router(require_auth_dep=require_auth, service=assessment_service))
 app.include_router(create_knowledge_router(require_auth_dep=require_auth, service=knowledge_library))
 app.include_router(create_planner_automation_router(require_auth_dep=require_auth, service=planner_automation))
+app.include_router(create_calendar_router(require_auth_dep=require_auth, service=calendar_service))
+app.include_router(create_youtube_router(require_auth_dep=require_auth, service=youtube_service))
 
 
 @app.get("/api/dashboard/unified", dependencies=[Depends(require_auth)])

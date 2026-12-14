@@ -31,7 +31,7 @@ from memory.db_backend import (
     is_postgres_conn,
 )
 
-STUDY_SCHEMA_VERSION = 8
+STUDY_SCHEMA_VERSION = 9
 
 DEFAULT_STUDY_PREFS: Dict[str, Any] = {
     "active_background_id": "builtin_library_lamp",
@@ -616,6 +616,109 @@ class StudyRepository:
 
                 CREATE INDEX IF NOT EXISTS idx_study_reminders_due
                     ON study_reminders(owner_key, enabled, status, remind_epoch ASC);
+
+                CREATE TABLE IF NOT EXISTS google_calendar_connections (
+                    slot TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    account_email TEXT NOT NULL DEFAULT '',
+                    calendar_id TEXT NOT NULL DEFAULT 'primary',
+                    scope TEXT NOT NULL DEFAULT '',
+                    access_token_enc TEXT NOT NULL DEFAULT '',
+                    refresh_token_enc TEXT NOT NULL DEFAULT '',
+                    expires_at REAL NOT NULL DEFAULT 0.0,
+                    sync_token TEXT NOT NULL DEFAULT '',
+                    last_synced_at REAL NOT NULL DEFAULT 0.0,
+                    status TEXT NOT NULL DEFAULT 'disconnected' CHECK (status IN ('connected', 'disconnected', 'error')),
+                    updated_at REAL NOT NULL DEFAULT 0.0
+                );
+
+                CREATE TABLE IF NOT EXISTS calendar_events (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    google_event_id TEXT UNIQUE,
+                    calendar_id TEXT NOT NULL DEFAULT 'primary',
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    location TEXT NOT NULL DEFAULT '',
+                    start_iso TEXT NOT NULL,
+                    end_iso TEXT NOT NULL,
+                    all_day INTEGER NOT NULL DEFAULT 0,
+                    timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+                    status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'cancelled')),
+                    etag TEXT NOT NULL DEFAULT '',
+                    google_updated_at TEXT NOT NULL DEFAULT '',
+                    local_updated_at REAL NOT NULL DEFAULT 0.0,
+                    sync_state TEXT NOT NULL DEFAULT 'synced' CHECK (sync_state IN ('synced', 'pending_push', 'pending_delete', 'conflict', 'local_only')),
+                    study_block_id INTEGER REFERENCES study_plan_blocks(id) ON DELETE SET NULL,
+                    subject_id INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL,
+                    source TEXT NOT NULL DEFAULT 'ultron' CHECK (source IN ('google', 'ultron', 'study_planner')),
+                    conflict_payload_json TEXT NOT NULL DEFAULT ''
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_calendar_events_start
+                    ON calendar_events(owner_key, status, start_iso);
+
+                CREATE TABLE IF NOT EXISTS calendar_pending_actions (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    action_type TEXT NOT NULL CHECK (action_type IN ('create', 'update', 'delete')),
+                    event_id TEXT,
+                    payload_json TEXT NOT NULL,
+                    summary TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'cancelled')),
+                    created_at REAL NOT NULL,
+                    resolved_at REAL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_calendar_pending_actions_status
+                    ON calendar_pending_actions(owner_key, status, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS youtube_videos (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    video_id TEXT NOT NULL UNIQUE,
+                    url TEXT NOT NULL,
+                    title TEXT NOT NULL DEFAULT '',
+                    channel_title TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '',
+                    thumbnail_url TEXT NOT NULL DEFAULT '',
+                    duration_sec INTEGER NOT NULL DEFAULT 0,
+                    embed_allowed INTEGER NOT NULL DEFAULT 1,
+                    chapters_json TEXT NOT NULL DEFAULT '[]',
+                    transcript_text TEXT NOT NULL DEFAULT '',
+                    transcript_status TEXT NOT NULL DEFAULT 'unavailable' CHECK (transcript_status IN ('available', 'unavailable', 'partial')),
+                    ai_summary TEXT NOT NULL DEFAULT '',
+                    classification_confidence REAL NOT NULL DEFAULT 0.0,
+                    classification_status TEXT NOT NULL DEFAULT 'unclassified' CHECK (classification_status IN ('confirmed', 'needs_review', 'unclassified')),
+                    subject_id INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL,
+                    chapter_node_id TEXT,
+                    topic_node_id TEXT,
+                    subtopic_text TEXT NOT NULL DEFAULT '',
+                    watched_sec INTEGER NOT NULL DEFAULT 0,
+                    last_position_sec INTEGER NOT NULL DEFAULT 0,
+                    progress_pct REAL NOT NULL DEFAULT 0.0,
+                    completion_status TEXT NOT NULL DEFAULT 'not_started' CHECK (completion_status IN ('not_started', 'in_progress', 'completed')),
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    last_watched_at REAL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_youtube_videos_subject
+                    ON youtube_videos(owner_key, subject_id, updated_at DESC);
+
+                CREATE TABLE IF NOT EXISTS youtube_video_notes (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    video_record_id TEXT NOT NULL REFERENCES youtube_videos(id) ON DELETE CASCADE,
+                    timestamp_sec INTEGER NOT NULL DEFAULT 0,
+                    content TEXT NOT NULL,
+                    topic_node_id TEXT,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_youtube_video_notes_vid
+                    ON youtube_video_notes(video_record_id, timestamp_sec ASC, created_at ASC);
                 """
             # 1. Parent catalog tables first (so foreign keys resolve cleanly)
             conn.executescript(ddl_sqlite_to_postgres(ddl_parent) if pg else ddl_parent)

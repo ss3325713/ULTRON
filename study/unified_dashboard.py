@@ -38,6 +38,7 @@ class UnifiedDashboardService:
         learning_memory: Any = None,
         knowledge_library: Any = None,
         planner_automation: Any = None,
+        calendar_service: Any = None,
     ) -> None:
         self.repo = repo
         self.gamification = gamification
@@ -45,6 +46,7 @@ class UnifiedDashboardService:
         self.learning_memory = learning_memory
         self.knowledge_library = knowledge_library
         self.planner_automation = planner_automation
+        self.calendar_service = calendar_service
 
     def get_unified_summary(self) -> Dict[str, Any]:
         today = local_day_key()
@@ -196,7 +198,25 @@ class UnifiedDashboardService:
                 "active_count": active_memories_count,
                 "pending_review_count": pending_memories_count,
             },
+            "calendar": self._get_calendar_block(today),
         }
+
+    def _get_calendar_block(self, today: str) -> Dict[str, Any]:
+        if self.calendar_service is None:
+            return {"connected": False, "today_events": [], "pending_actions_count": 0}
+        try:
+            st = self.calendar_service.get_status()
+            evs = self.calendar_service.list_events(start_date=today, end_date=today)
+            return {
+                "connected": bool(st.get("connected")),
+                "account_email": st.get("account_email") or "",
+                "today_events": evs[:6],
+                "pending_actions_count": int(st.get("pending_actions") or 0),
+                "conflicts_count": int(st.get("conflicts") or 0),
+            }
+        except Exception:
+            logger.warning("Failed to load calendar summary", exc_info=True)
+            return {"connected": False, "today_events": [], "pending_actions_count": 0}
 
     def format_ai_context_block(self, max_chars: int = 1200) -> str:
         """Compact bounded summary for Main ULTRON's system prompt."""
@@ -239,6 +259,11 @@ class UnifiedDashboardService:
         kb = summary["knowledge"]
         if kb["document_count"] > 0:
             lines.append(f"- Knowledge Library: {kb['document_count']} shared documents")
+
+        cal = summary.get("calendar") or {}
+        if cal.get("today_events"):
+            ev_parts = [f"{e.get('title', '')} ({str(e.get('start_iso', ''))[11:16]})" for e in cal["today_events"][:3]]
+            lines.append("- Calendar Today: " + "; ".join(ev_parts))
 
         text = "\n".join(lines)
         if len(text) > max_chars:

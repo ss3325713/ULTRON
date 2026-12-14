@@ -497,6 +497,19 @@ class UltronBrain:
             }
 
         # ----------------------------------------------------
+        # GOOGLE CALENDAR SMART ASSISTANT INTENTS (Phase 8.0)
+        # ----------------------------------------------------
+        cal_service = getattr(self, "calendar_service", None)
+        if cal_service is not None:
+            try:
+                cal_res = cal_service.handle_natural_language(user_message)
+                if cal_res:
+                    self._record_interaction(user_message, cal_res["reply"])
+                    return cal_res
+            except Exception:
+                logger.warning("Calendar NL intent handling failed", exc_info=True)
+
+        # ----------------------------------------------------
         # TASK SCHEDULER & EVENT-DRIVEN AUTOMATION INTENTS
         # ----------------------------------------------------
 

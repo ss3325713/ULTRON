@@ -145,6 +145,12 @@ ULTRON_SESSION_TTL_SEC = int(os.getenv("ULTRON_SESSION_TTL_SEC", "43200"))
 DEVICE_NAME = os.getenv("DEVICE_NAME", "ULTRON Cloud" if IS_CLOUD_DEPLOYMENT else "HP EliteBook 745 G2")
 USER_NAME = os.getenv("USER_NAME", "Sumit")
 
+# Phase 8.0 & 8.1 Integrations (Optional; configured via environment variables)
+GOOGLE_CALENDAR_CLIENT_ID = os.getenv("GOOGLE_CALENDAR_CLIENT_ID", "").strip()
+GOOGLE_CALENDAR_CLIENT_SECRET = os.getenv("GOOGLE_CALENDAR_CLIENT_SECRET", "").strip()
+GOOGLE_CALENDAR_REDIRECT_URI = os.getenv("GOOGLE_CALENDAR_REDIRECT_URI", "").strip()
+YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
+
 
 def get_cloud_security_issues(
     *,
