@@ -164,6 +164,7 @@
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="analytics">Analytics &amp; Goals</button>
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="mentor">AI Mentor</button>
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="academic">Academic Hierarchy</button>
+                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="assessments">Assessments</button>
                 </div>
             </div>
 
@@ -596,8 +597,8 @@
                         <form id="academic-node-form" class="academia-form-grid" style="margin-bottom:0.75rem;">
                             <input id="node-title-input" type="text" class="academia-field" placeholder="Add node (e.g. Mechanics, Kinematics)" maxlength="120" required>
                             <select id="node-type-select" class="academia-select" aria-label="Node type">
-                                <option value="subject">Subject</option>
-                                <option value="unit">Unit</option>
+                                <option value="exam">Exam</option>
+                                <option value="course">Course</option>
                                 <option value="chapter">Chapter</option>
                                 <option value="topic" selected>Topic</option>
                                 <option value="concept">Concept</option>
@@ -669,6 +670,79 @@
                         </div>
                         <div id="goal-mastery-list" class="mgmt-list"></div>
                     </div>
+                </div>
+            </div>
+
+            <!-- 8: Assessment & Examination Centre (Phase 7.5) -->
+            <div id="desk-pane-assessments" class="desk-pane hidden" role="tabpanel" aria-label="Assessment &amp; Examination Centre">
+                <div class="desk-two-col">
+                    <div class="desk-subcard">
+                        <div class="card-header">
+                            <div class="desk-subcard-title">Generate Quiz / Mock Exam</div>
+                        </div>
+                        <form id="assessment-gen-form" class="academia-form-grid" style="margin-bottom:0.85rem;">
+                            <input id="assess-topic-input" type="text" class="academia-field" placeholder="Topic (e.g. Electrostatics, Python Decorators)" maxlength="120" required>
+                            <input id="assess-title-input" type="text" class="academia-field" placeholder="Custom Title (optional)" maxlength="160">
+                            <select id="assess-type-select" class="academia-select" aria-label="Assessment type">
+                                <option value="quiz">Quick Quiz</option>
+                                <option value="practice">Topic Practice</option>
+                                <option value="timed_test">Timed Test</option>
+                                <option value="mock_exam">Mock Exam</option>
+                            </select>
+                            <select id="assess-difficulty-select" class="academia-select" aria-label="Difficulty">
+                                <option value="easy">Easy</option>
+                                <option value="medium" selected>Medium</option>
+                                <option value="hard">Hard</option>
+                                <option value="mixed">Mixed</option>
+                            </select>
+                            <select id="assess-format-select" class="academia-select" aria-label="Question format">
+                                <option value="mixed" selected>Mixed (MCQ + Short)</option>
+                                <option value="mcq">MCQ Only</option>
+                                <option value="short_answer">Short Answer</option>
+                                <option value="descriptive">Descriptive</option>
+                            </select>
+                            <input id="assess-count-input" type="number" class="academia-field academia-num-sm" min="1" max="20" value="5" title="Number of questions">
+                            <input id="assess-time-input" type="number" class="academia-field academia-num-sm" min="1" max="180" placeholder="Min (opt)" title="Time limit in minutes (optional)">
+                            <select id="assess-node-select" class="academia-select" aria-label="Link to academic node">
+                                <option value="">Link Academic Node (optional)</option>
+                            </select>
+                            <div class="form-actions-inline">
+                                <button id="assess-generate-btn" type="submit" class="btn-primary-amber btn-mini-primary">Generate Assessment</button>
+                            </div>
+                        </form>
+                        <div class="desk-subcard-title" style="margin-bottom:0.45rem;">Saved Assessments</div>
+                        <div id="assessments-list" class="mgmt-list"></div>
+                    </div>
+
+                    <div class="desk-subcard">
+                        <div class="card-header">
+                            <div class="desk-subcard-title">Mistake Bank &amp; Reattempts</div>
+                            <button id="assess-reattempt-btn" type="button" class="pill-btn btn-mini">
+                                <i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Reattempt Mistakes
+                            </button>
+                        </div>
+                        <div id="assessment-mistakes-list" class="mgmt-list"></div>
+                    </div>
+                </div>
+
+                <div id="assessment-runner-card" class="desk-subcard hidden" style="margin-top:0.85rem;">
+                    <div class="card-header">
+                        <div>
+                            <div id="assessment-runner-title" class="desk-subcard-title">Active Assessment</div>
+                            <div id="assessment-runner-meta" class="mgmt-item-meta"></div>
+                        </div>
+                        <div class="form-actions-inline">
+                            <span id="assessment-runner-timer" class="badge-soft badge-amber hidden">00:00</span>
+                            <button id="assessment-cancel-run-btn" type="button" class="btn-secondary btn-mini">Close</button>
+                        </div>
+                    </div>
+                    <form id="assessment-submit-form" style="margin-top:0.75rem; display:flex; flex-direction:column; gap:0.85rem;">
+                        <div id="assessment-runner-questions" style="display:flex; flex-direction:column; gap:0.75rem;"></div>
+                        <div class="form-actions-inline">
+                            <button id="assessment-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Submit &amp; Grade</button>
+                        </div>
+                    </form>
+                    <div id="assessment-result-box" class="hidden" style="margin-top:0.85rem;"></div>
                 </div>
             </div>
         </section>

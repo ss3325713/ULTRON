@@ -31,7 +31,7 @@ from memory.db_backend import (
     is_postgres_conn,
 )
 
-STUDY_SCHEMA_VERSION = 5
+STUDY_SCHEMA_VERSION = 6
 
 DEFAULT_STUDY_PREFS: Dict[str, Any] = {
     "active_background_id": "builtin_library_lamp",
@@ -478,6 +478,68 @@ class StudyRepository:
                     ON academic_evidence(node_id, demonstrated_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_academic_evidence_type
                     ON academic_evidence(evidence_type);
+
+                CREATE TABLE IF NOT EXISTS assessments (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    title TEXT NOT NULL,
+                    assessment_type TEXT NOT NULL DEFAULT 'quiz' CHECK (assessment_type IN ('quiz', 'practice', 'timed_test', 'mock_exam')),
+                    goal_id TEXT REFERENCES academic_goals(id) ON DELETE SET NULL,
+                    node_id TEXT REFERENCES academic_nodes(id) ON DELETE SET NULL,
+                    subject_id INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL,
+                    topic TEXT NOT NULL DEFAULT '',
+                    difficulty TEXT NOT NULL DEFAULT 'medium' CHECK (difficulty IN ('easy', 'medium', 'hard', 'mixed')),
+                    time_limit_min INTEGER,
+                    source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'ai_generated', 'mistake_reattempt')),
+                    questions_json TEXT NOT NULL DEFAULT '[]',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_assessments_owner_created
+                    ON assessments(owner_key, created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_assessments_node
+                    ON assessments(node_id);
+
+                CREATE TABLE IF NOT EXISTS assessment_attempts (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    assessment_id TEXT NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+                    status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress', 'submitted', 'abandoned')),
+                    started_at REAL NOT NULL,
+                    submitted_at REAL,
+                    duration_sec REAL,
+                    total_questions INTEGER NOT NULL DEFAULT 0,
+                    correct_count INTEGER NOT NULL DEFAULT 0,
+                    total_score REAL NOT NULL DEFAULT 0.0,
+                    max_score REAL NOT NULL DEFAULT 0.0,
+                    percentage REAL NOT NULL DEFAULT 0.0,
+                    summary_json TEXT NOT NULL DEFAULT '{}'
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_assessment_attempts_assessment
+                    ON assessment_attempts(owner_key, assessment_id, started_at DESC);
+
+                CREATE TABLE IF NOT EXISTS assessment_responses (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    attempt_id TEXT NOT NULL REFERENCES assessment_attempts(id) ON DELETE CASCADE,
+                    assessment_id TEXT NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+                    question_id TEXT NOT NULL,
+                    question_type TEXT NOT NULL CHECK (question_type IN ('mcq', 'short_answer', 'descriptive')),
+                    user_answer TEXT NOT NULL DEFAULT '',
+                    is_correct INTEGER,
+                    score REAL NOT NULL DEFAULT 0.0,
+                    max_score REAL NOT NULL DEFAULT 1.0,
+                    evaluation_status TEXT NOT NULL DEFAULT 'pending' CHECK (evaluation_status IN ('graded_exact', 'graded_ai', 'uncertain', 'pending')),
+                    feedback TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_assessment_responses_attempt
+                    ON assessment_responses(attempt_id, created_at ASC);
+                CREATE INDEX IF NOT EXISTS idx_assessment_responses_mistakes
+                    ON assessment_responses(owner_key, is_correct, evaluation_status, created_at DESC);
                 """
             # 1. Parent catalog tables first (so foreign keys resolve cleanly)
             conn.executescript(ddl_sqlite_to_postgres(ddl_parent) if pg else ddl_parent)
@@ -1964,3 +2026,224 @@ class StudyRepository:
             "nodes": node_masteries,
             "node_count": len(node_masteries),
         }
+
+    # ==================== Phase 7.5: Assessments & Attempts ====================
+    def _decode_assessment_row(self, row: Any) -> Dict[str, Any]:
+        d = dict(row)
+        try:
+            d["questions"] = json.loads(d.get("questions_json") or "[]")
+        except Exception:
+            d["questions"] = []
+        return d
+
+    def create_assessment(
+        self,
+        *,
+        title: str,
+        assessment_type: str = "quiz",
+        goal_id: Optional[str] = None,
+        node_id: Optional[str] = None,
+        subject_id: Optional[int] = None,
+        topic: str = "",
+        difficulty: str = "medium",
+        time_limit_min: Optional[int] = None,
+        source: str = "manual",
+        questions: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        clean_title = (title or "").strip()
+        if not clean_title:
+            raise ValueError("Assessment title is required.")
+        aid = self._generate_id()
+        now = time.time()
+        q_list = list(questions or [])
+        q_json = json.dumps(q_list)
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT INTO assessments
+                   (id, owner_key, title, assessment_type, goal_id, node_id, subject_id,
+                    topic, difficulty, time_limit_min, source, questions_json, created_at, updated_at)
+                   VALUES (?, 'primary', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    aid, clean_title, assessment_type, goal_id, node_id, subject_id,
+                    (topic or "").strip(), difficulty, time_limit_min, source, q_json, now, now,
+                ),
+            )
+            r = conn.execute("SELECT * FROM assessments WHERE id = ?", (aid,)).fetchone()
+        return self._decode_assessment_row(r)
+
+    def get_assessment(self, assessment_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            r = conn.execute(
+                "SELECT * FROM assessments WHERE id = ? AND owner_key = 'primary'",
+                (assessment_id,),
+            ).fetchone()
+        return self._decode_assessment_row(r) if r else None
+
+    def list_assessments(self, limit: int = 50, node_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        lim = max(1, min(200, int(limit)))
+        with self._connect() as conn:
+            if node_id:
+                rows = conn.execute(
+                    "SELECT * FROM assessments WHERE owner_key = 'primary' AND node_id = ? ORDER BY created_at DESC LIMIT ?",
+                    (node_id, lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM assessments WHERE owner_key = 'primary' ORDER BY created_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+        return [self._decode_assessment_row(r) for r in rows]
+
+    def delete_assessment(self, assessment_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM assessments WHERE id = ? AND owner_key = 'primary'",
+                (assessment_id,),
+            )
+            return cur.rowcount > 0
+
+    def create_assessment_attempt(self, assessment_id: str, total_questions: int, max_score: float) -> Dict[str, Any]:
+        attempt_id = self._generate_id()
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute(
+                """INSERT INTO assessment_attempts
+                   (id, owner_key, assessment_id, status, started_at, total_questions, max_score)
+                   VALUES (?, 'primary', ?, 'in_progress', ?, ?, ?)""",
+                (attempt_id, assessment_id, now, int(total_questions), float(max_score)),
+            )
+            r = conn.execute("SELECT * FROM assessment_attempts WHERE id = ?", (attempt_id,)).fetchone()
+        return dict(r)
+
+    def get_assessment_attempt(self, attempt_id: str) -> Optional[Dict[str, Any]]:
+        with self._connect() as conn:
+            r = conn.execute(
+                "SELECT * FROM assessment_attempts WHERE id = ? AND owner_key = 'primary'",
+                (attempt_id,),
+            ).fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        try:
+            d["summary"] = json.loads(d.get("summary_json") or "{}")
+        except Exception:
+            d["summary"] = {}
+        return d
+
+    def list_assessment_attempts(self, assessment_id: Optional[str] = None, limit: int = 30) -> List[Dict[str, Any]]:
+        lim = max(1, min(100, int(limit)))
+        with self._connect() as conn:
+            if assessment_id:
+                rows = conn.execute(
+                    "SELECT * FROM assessment_attempts WHERE owner_key = 'primary' AND assessment_id = ? ORDER BY started_at DESC LIMIT ?",
+                    (assessment_id, lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM assessment_attempts WHERE owner_key = 'primary' ORDER BY started_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["summary"] = json.loads(d.get("summary_json") or "{}")
+            except Exception:
+                d["summary"] = {}
+            out.append(d)
+        return out
+
+    def finalize_assessment_attempt(
+        self,
+        *,
+        attempt_id: str,
+        assessment_id: str,
+        responses: List[Dict[str, Any]],
+        correct_count: int,
+        total_score: float,
+        max_score: float,
+        percentage: float,
+        summary: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        now = time.time()
+        with self._connect() as conn:
+            attempt = conn.execute(
+                "SELECT started_at FROM assessment_attempts WHERE id = ? AND owner_key = 'primary'",
+                (attempt_id,),
+            ).fetchone()
+            started_at = float(attempt["started_at"]) if attempt else now
+            duration_sec = max(0.0, round(now - started_at, 1))
+
+            for resp in responses:
+                rid = self._generate_id()
+                conn.execute(
+                    """INSERT INTO assessment_responses
+                       (id, owner_key, attempt_id, assessment_id, question_id, question_type,
+                        user_answer, is_correct, score, max_score, evaluation_status, feedback, created_at)
+                       VALUES (?, 'primary', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        rid, attempt_id, assessment_id,
+                        resp["question_id"], resp["question_type"], resp.get("user_answer", ""),
+                        resp.get("is_correct"), float(resp.get("score", 0.0)), float(resp.get("max_score", 1.0)),
+                        resp.get("evaluation_status", "pending"), resp.get("feedback", ""), now,
+                    ),
+                )
+
+            conn.execute(
+                """UPDATE assessment_attempts
+                   SET status = 'submitted',
+                       submitted_at = ?,
+                       duration_sec = ?,
+                       correct_count = ?,
+                       total_score = ?,
+                       max_score = ?,
+                       percentage = ?,
+                       summary_json = ?
+                   WHERE id = ? AND owner_key = 'primary'""",
+                (
+                    now, duration_sec, int(correct_count),
+                    float(total_score), float(max_score), float(percentage),
+                    json.dumps(summary), attempt_id,
+                ),
+            )
+            r = conn.execute("SELECT * FROM assessment_attempts WHERE id = ?", (attempt_id,)).fetchone()
+        d = dict(r)
+        d["summary"] = summary
+        return d
+
+    def list_attempt_responses(self, attempt_id: str) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM assessment_responses WHERE owner_key = 'primary' AND attempt_id = ? ORDER BY created_at ASC",
+                (attempt_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_assessment_mistakes(self, limit: int = 50) -> List[Dict[str, Any]]:
+        lim = max(1, min(200, int(limit)))
+        with self._connect() as conn:
+            rows = conn.execute(
+                """SELECT r.*, a.title AS assessment_title, a.topic AS assessment_topic, a.questions_json
+                   FROM assessment_responses r
+                   JOIN assessments a ON a.id = r.assessment_id
+                   WHERE r.owner_key = 'primary'
+                     AND (r.is_correct = 0 OR r.evaluation_status = 'uncertain')
+                   ORDER BY r.created_at DESC
+                   LIMIT ?""",
+                (lim,),
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            q_match = None
+            try:
+                qs = json.loads(d.pop("questions_json", "[]") or "[]")
+                for q in qs:
+                    if str(q.get("id")) == str(d.get("question_id")):
+                        q_match = q
+                        break
+            except Exception:
+                q_match = None
+            d["question"] = q_match
+            out.append(d)
+        return out

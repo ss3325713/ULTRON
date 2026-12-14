@@ -12,6 +12,7 @@ import { initFlashcardsController } from './flashcards.js';
 import { initAnalyticsController } from './analytics.js';
 import { initMentorController } from './mentor.js';
 import { initAcademicController } from './academic.js';
+import { initAssessmentsController } from './assessments.js';
 
 const DESK_TAB_KEY = 'ultron_study_desk_tab';
 
@@ -50,7 +51,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const bgCtrl = initBackgroundController();
     const ambientCtrl = initAmbientController();
     const deskTabBtns = Array.from(document.querySelectorAll('[data-desk-tab]'));
-    const deskPaneNames = ['subjects', 'tasks', 'planner', 'journal', 'notes', 'flashcards', 'analytics', 'mentor', 'academic'];
+    const deskPaneNames = ['subjects', 'tasks', 'planner', 'journal', 'notes', 'flashcards', 'analytics', 'mentor', 'academic', 'assessments'];
     let activeDeskTab = localStorage.getItem(DESK_TAB_KEY) || 'subjects';
     if (!deskPaneNames.includes(activeDeskTab)) activeDeskTab = 'subjects';
 
@@ -61,6 +62,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     let analyticsCtrl = null;
     let mentorCtrl = null;
     let academicCtrl = null;
+    let assessmentsCtrl = null;
 
     function switchDeskTab(name) {
         if (!deskPaneNames.includes(name)) return;
@@ -80,6 +82,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         if (activeDeskTab === 'academic' && academicCtrl) {
             academicCtrl.refresh();
+        }
+        if (activeDeskTab === 'assessments' && assessmentsCtrl) {
+            assessmentsCtrl.refresh();
+            assessmentsCtrl.refreshNodeOptions();
         }
     }
     deskTabBtns.forEach((btn) => btn.addEventListener('click', () => switchDeskTab(btn.dataset.deskTab)));
@@ -128,6 +134,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         onNavigateTab: switchDeskTab,
     });
     academicCtrl = initAcademicController();
+    assessmentsCtrl = initAssessmentsController();
 
     async function refreshDashboard() {
         try {
@@ -241,7 +248,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     window.addEventListener('offline', () => setSocketStatus('offline'));
 
     // Expose safe read-only debug hooks for automated E2E inspection without globals clutter
-    window.__ultronStudy = { fullscreenCtrl, timerCtrl, bgCtrl, analyticsCtrl, mentorCtrl, academicCtrl, switchDeskTab };
+    window.__ultronStudy = { fullscreenCtrl, timerCtrl, bgCtrl, analyticsCtrl, mentorCtrl, academicCtrl, assessmentsCtrl, switchDeskTab };
 
     await refreshDashboard();
     connectWebSocket();

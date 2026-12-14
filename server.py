@@ -67,6 +67,8 @@ from study.router import create_study_router
 from study.conversations import ConversationStore, create_conversation_router
 from study.learning_memory import LearningMemoryService, create_learning_memory_router
 from study.academic_router import router as academic_router
+from study.assessments import AssessmentService
+from study.assessments_router import create_assessments_router
 
 logger = logging.getLogger("ultron.server")
 
@@ -88,6 +90,7 @@ study_mentor = StudyMentorService(
 )
 conversation_store = ConversationStore(db)
 learning_memory = LearningMemoryService(db)
+assessment_service = AssessmentService(repo=study_repo, brain=brain)
 brain.learning_memory = learning_memory
 brain.scheduler.set_dependencies(brain.executor, speaker)
 brain.mode_manager.set_dependencies(speaker=speaker)
@@ -1135,6 +1138,7 @@ app.include_router(
 app.include_router(create_conversation_router(require_auth_dep=require_auth, store=conversation_store, notify=threadsafe_broadcast))
 app.include_router(create_learning_memory_router(require_auth_dep=require_auth, service=learning_memory))
 app.include_router(academic_router)
+app.include_router(create_assessments_router(require_auth_dep=require_auth, service=assessment_service))
 
 
 @app.websocket("/ws")
