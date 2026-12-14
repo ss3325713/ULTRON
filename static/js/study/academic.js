@@ -105,7 +105,6 @@ export function initAcademicController(opts = {}) {
                 selectGoal(state.goals[0].id);
             } else if (state.goals.length === 0) {
                 state.currentGoalId = null;
-                if (dom.nodeSubmitBtn) dom.nodeSubmitBtn.disabled = true;
                 if (dom.activeGoalBadge) dom.activeGoalBadge.classList.add('hidden');
             }
         } catch (e) { console.error('Failed to load goals:', e); }
@@ -175,7 +174,7 @@ export function initAcademicController(opts = {}) {
             state.currentNodeId = null;
             state.treeData = null;
             state.nodes = [];
-            if (dom.nodeSubmitBtn) dom.nodeSubmitBtn.disabled = true;
+            if (dom.activeGoalBadge) dom.activeGoalBadge.classList.add('hidden');
             if (dom.treeView) dom.treeView.innerHTML = '<div class="tree-empty-state"><i class="fa-solid fa-seedling" style="font-size:2rem; color:var(--amber); margin-bottom:0.5rem;"></i><p style="color:var(--text-muted);">Select a goal to view its knowledge tree</p></div>';
             if (dom.goalMasteryList) dom.goalMasteryList.innerHTML = '';
             populateNodeSelects();
@@ -186,7 +185,6 @@ export function initAcademicController(opts = {}) {
     function selectGoal(goalId) {
         state.currentGoalId = goalId;
         state.currentNodeId = null;
-        if (dom.nodeSubmitBtn) dom.nodeSubmitBtn.disabled = !goalId;
         const g = state.goals.find(item => String(item.id) === String(goalId));
         if (dom.activeGoalBadge) {
             if (g) {
@@ -405,7 +403,7 @@ export function initAcademicController(opts = {}) {
         dom.nodeForm?.addEventListener('submit', async (e) => {
             e.preventDefault();
             if (!state.currentGoalId) {
-                showToast('Select a goal first (click Tree).');
+                showToast('Create or select a Goal on the left first.');
                 return;
             }
             try {
