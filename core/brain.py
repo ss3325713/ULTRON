@@ -68,6 +68,7 @@ class UltronBrain:
         self._history_local = threading.local()
         self.learning_memory = None
         self.knowledge_library = None
+        self.unified_dashboard = None
         self.vision_detector = None
         self.api_key = GEMINI_API_KEY
         self.model = GEMINI_MODEL
@@ -948,6 +949,12 @@ class UltronBrain:
                 knowledge_ctx = self.knowledge_library.format_context_block(user_message, limit=3)
             except Exception:
                 logger.warning("Knowledge library retrieval failed; continuing without it", exc_info=True)
+        unified_ctx = ""
+        if self.unified_dashboard:
+            try:
+                unified_ctx = self.unified_dashboard.format_ai_context_block(max_chars=1000)
+            except Exception:
+                logger.warning("Unified dashboard context failed; continuing without it", exc_info=True)
         mode_state = self.mode_manager.get_state()
 
         sensory_info = [
@@ -976,6 +983,7 @@ class UltronBrain:
             f"=== CURRENT USER PROFILE ===\n{learner_ctx}\n\n"
             f"=== SHARED LEARNING MEMORY ===\n{memory_ctx or '- No saved learning memories.'}\n\n"
             f"=== SHARED KNOWLEDGE LIBRARY ===\n{knowledge_ctx or '- No matching library excerpts.'}\n\n"
+            f"=== UNIFIED ACADEMIC & PLANNER CONTEXT ===\n{unified_ctx or '- No active academic goals or schedule.'}\n\n"
             f"=== REAL-TIME SENSORY & MODE STATUS ===\n{chr(10).join(sensory_info)}\n\n"
             f"=== RECENT CHAT HISTORY ===\n"
         )

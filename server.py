@@ -73,6 +73,7 @@ from study.knowledge import KnowledgeLibraryService
 from study.knowledge_router import create_knowledge_router
 from study.planner_ai import IntelligentPlannerService
 from study.planner_router import create_planner_automation_router
+from study.unified_dashboard import UnifiedDashboardService
 
 logger = logging.getLogger("ultron.server")
 
@@ -97,8 +98,17 @@ learning_memory = LearningMemoryService(db)
 assessment_service = AssessmentService(repo=study_repo, brain=brain)
 knowledge_library = KnowledgeLibraryService(repo=study_repo)
 planner_automation = IntelligentPlannerService(repo=study_repo)
+unified_dashboard = UnifiedDashboardService(
+    repo=study_repo,
+    gamification=study_gamification,
+    mode_manager=brain.mode_manager,
+    learning_memory=learning_memory,
+    knowledge_library=knowledge_library,
+    planner_automation=planner_automation,
+)
 brain.learning_memory = learning_memory
 brain.knowledge_library = knowledge_library
+brain.unified_dashboard = unified_dashboard
 brain.scheduler.set_dependencies(brain.executor, speaker)
 brain.mode_manager.set_dependencies(speaker=speaker)
 brain.set_vision_detector(vision)
@@ -1149,6 +1159,11 @@ app.include_router(academic_router)
 app.include_router(create_assessments_router(require_auth_dep=require_auth, service=assessment_service))
 app.include_router(create_knowledge_router(require_auth_dep=require_auth, service=knowledge_library))
 app.include_router(create_planner_automation_router(require_auth_dep=require_auth, service=planner_automation))
+
+
+@app.get("/api/dashboard/unified", dependencies=[Depends(require_auth)])
+async def get_unified_dashboard():
+    return unified_dashboard.get_unified_summary()
 
 
 @app.websocket("/ws")

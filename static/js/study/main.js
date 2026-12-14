@@ -53,7 +53,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const ambientCtrl = initAmbientController();
     const deskTabBtns = Array.from(document.querySelectorAll('[data-desk-tab]'));
     const deskPaneNames = ['subjects', 'tasks', 'planner', 'journal', 'notes', 'flashcards', 'analytics', 'mentor', 'academic', 'assessments', 'library'];
-    let activeDeskTab = localStorage.getItem(DESK_TAB_KEY) || 'subjects';
+    const urlTab = new URLSearchParams(window.location.search).get('tab') || (window.location.hash ? window.location.hash.replace(/^#/, '') : '');
+    let activeDeskTab = (urlTab && deskPaneNames.includes(urlTab)) ? urlTab : (localStorage.getItem(DESK_TAB_KEY) || 'subjects');
     if (!deskPaneNames.includes(activeDeskTab)) activeDeskTab = 'subjects';
 
     let subjectsCtrl = null;

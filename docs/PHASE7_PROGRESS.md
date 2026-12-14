@@ -4,7 +4,7 @@ Updated: 2026-12-14
 
 ## Current phase
 
-**Phase 7.7 — Intelligent Planner and Automation: completed.**
+**Phase 7.8 — Unified dashboard and Main ULTRON integration: completed.**
 
 ## Completed
 
@@ -52,6 +52,11 @@ Updated: 2026-12-14
   - Added `study/planner_ai.py` (`IntelligentPlannerService`) for non-overlapping schedule diff proposals (preserving existing tasks/blocks), apply + undo snapshots, and durable user-controlled reminders (`none`/`daily`/`weekdays`). Note: cloud reminders fire in-app while active/polled; closed-app push notifications require a separate external cron/push decision.
   - Added authenticated `study/planner_router.py` (`/api/study/automation`) and wired into `server.py`.
   - Added Smart Schedule Proposals (Propose/Apply/Undo/Dismiss) and Study Reminders UI to Planner tab (`static/study.html`, `static/js/study/tasks_planner.js`).
+- **Phase 7.8 — Unified Dashboard and Main ULTRON Integration:**
+  - Added `study/unified_dashboard.py` (`UnifiedDashboardService`) aggregating study/streak metrics, active academic goals with exam countdowns and `avg_mastery`, today's schedule blocks, pending tasks, AI planner proposals & reminders, assessment mistakes, shared knowledge library documents, and learning memory counts.
+  - Wired `brain.unified_dashboard` into `core/brain.py` (`_build_conversational_prompt`) so Main ULTRON receives bounded `UNIFIED ACADEMIC & PLANNER CONTEXT` alongside `SHARED LEARNING MEMORY` and `SHARED KNOWLEDGE LIBRARY`.
+  - Added authenticated `GET /api/dashboard/unified` endpoint in `server.py`.
+  - Added **ULTRON Unified Hub** (`#unified-hub-btn`, `#unified-hub-drawer`) to Main ULTRON (`static/index.html`) with live stats, deep-links (`/study?tab=...`), and "Ask ULTRON About My Plan" quick action, plus `?tab=` / `#tab` deep-link support in `static/js/study/main.js`.
 
 ## Test status
 
@@ -67,6 +72,8 @@ Updated: 2026-12-14
 - Phase 7.5 Assessment Centre suite (`tests/test_phase7_5_assessments.py`): **4 passed** (Schema & PostgreSQL DDL translation, offline generation/grading/mistakes/evidence, mocked AI generation/grading, authenticated API lifecycle & duplicate submit guard).
 - Phase 7.6 Shared Knowledge Library suite (`tests/test_phase7_6_knowledge_library.py`): **3 passed** (Schema & PostgreSQL DDL translation, security validation, PDF/Markdown extraction, page-citation retrieval, cleanup, authenticated upload/search/download/delete).
 - Phase 7.7 Intelligent Planner & Automation suite (`tests/test_phase7_7_planner_automation.py`): **3 passed** (Schema & PostgreSQL DDL translation, non-overlapping schedule diff/apply/undo, reminder repeat & pause/delete, authenticated API lifecycle).
+- Phase 7.8 Unified Dashboard & Main ULTRON Integration suite (`tests/test_phase7_8_unified_dashboard.py`): **2 passed** (`get_unified_summary`, bounded `format_ai_context_block` in `UltronBrain._build_conversational_prompt`, and authenticated `GET /api/dashboard/unified` endpoint).
+- Full-project Playwright E2E check (`http://127.0.0.1:8080/` and `/study`): **28/28 passed**, **0 console errors**, **0 page errors**, **0 HTTP >=400 errors** (Main ULTRON Unified Hub, Settings, New Conversation, `?tab=library` deep-link, all 10 Study Space tabs, Subjects/Topics/Tasks/Planner/Notes&Journal/Academic Knowledge Tree/Assessments/Library CRUD, and Background drawer).
 - Phase 7.3 focused suite: **4 passed** — extraction/dedup/review, API authentication, cross-prompt sharing.
 - No production migration or deployment was run. No live browser test was run against local uncommitted UI.
 
