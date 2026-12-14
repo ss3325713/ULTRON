@@ -1,14 +1,16 @@
-"""Phase 8.1: YouTube Learning Integration Service for Study Space.
+"""Phase 8.1 / Final Phase 9: YouTube Learning Integration Service for Study Space.
 
 Provides:
 - YouTube URL parsing & validation (watch, youtu.be, embed, shorts, live).
-- Metadata fetching via official YouTube oEmbed + optional YouTube Data API v3.
+- Metadata fetching via official YouTube oEmbed + optional YouTube Data API v3,
+  with graceful handling for unavailable, private, deleted, and embed-restricted videos.
 - Chapter timestamp extraction from video descriptions.
 - Safe transcript/caption retrieval with strict availability honesty
   (never fabricates transcript summaries or quizzes when captions are unavailable).
-- Confidence-aware academic classification against existing
-  Subject -> Chapter/Section -> Topic -> Subtopic hierarchy (no duplicate creation).
-- Watch progress tracking, resume position, timestamped notes, and assessment integration.
+- AI + lexical confidence-aware academic classification against existing
+  Subject -> Course/Chapter -> Topic -> Subtopic hierarchy (no duplicate creation).
+- Genuine wall-clock watch-time tracking with watch_token anti-duplicate idempotency,
+  resume position, timestamped notes, Knowledge Library synchronization, and quiz generation.
 """
 
 from __future__ import annotations
@@ -92,8 +94,16 @@ def extract_chapters(description: str) -> List[Dict[str, Any]]:
     return chapters[:50]
 
 
+def _strip_json_fence(raw: str) -> str:
+    txt = (raw or "").strip()
+    if txt.startswith("```"):
+        txt = re.sub(r"^```(?:json)?\s*", "", txt)
+        txt = re.sub(r"\s*```$", "", txt)
+    return txt.strip()
+
+
 class YouTubeLearningService:
-    """YouTube Video Integration & Academic Classification Service."""
+    """YouTube Video Integration, Genuine Watch Tracking & Academic Classification Service."""
 
     def __init__(
         self,
@@ -101,12 +111,14 @@ class YouTubeLearningService:
         repo: StudyRepository,
         brain: Any = None,
         assessments: Any = None,
+        knowledge: Any = None,
         notify: Optional[Callable[[Dict[str, Any]], None]] = None,
         http_client_factory: Optional[Callable[[], httpx.Client]] = None,
     ) -> None:
         self.repo = repo
         self.brain = brain
         self.assessments = assessments
+        self.knowledge = knowledge
         self.notify = notify
         self._http_client_factory = http_client_factory or (lambda: httpx.Client(timeout=12.0, follow_redirects=True))
 
@@ -124,11 +136,12 @@ class YouTubeLearningService:
         except Exception:
             d["chapters"] = []
         d["embed_allowed"] = bool(d.get("embed_allowed", 1))
+        d["availability_status"] = d.get("availability_status") or ("available" if d["embed_allowed"] else "embed_restricted")
         d["embed_url"] = f"https://www.youtube.com/embed/{d['video_id']}?enablejsapi=1&rel=0"
         return d
 
     # ------------------------------------------------------------------
-    # Metadata & Transcript Fetching
+    # Metadata & Transcript Fetching (with Graceful Availability Checks)
     # ------------------------------------------------------------------
     def fetch_video_metadata(self, video_id: str, canonical_url: str) -> Dict[str, Any]:
         meta: Dict[str, Any] = {
@@ -138,6 +151,7 @@ class YouTubeLearningService:
             "thumbnail_url": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
             "duration_sec": 0,
             "embed_allowed": True,
+            "availability_status": "available",
             "chapters": [],
             "transcript_text": "",
             "transcript_status": "unavailable",
@@ -157,6 +171,12 @@ class YouTubeLearningService:
                         meta["channel_title"] = str(oj["author_name"]).strip()
                     if oj.get("thumbnail_url"):
                         meta["thumbnail_url"] = str(oj["thumbnail_url"]).strip()
+                elif oe.status_code in (401, 403):
+                    meta["embed_allowed"] = False
+                    meta["availability_status"] = "embed_restricted"
+                elif oe.status_code == 404:
+                    meta["embed_allowed"] = False
+                    meta["availability_status"] = "unavailable"
             except Exception:
                 logger.debug("oEmbed fetch failed for %s", video_id, exc_info=True)
 
@@ -173,7 +193,10 @@ class YouTubeLearningService:
                     )
                     if api_resp.status_code == 200:
                         items = api_resp.json().get("items") or []
-                        if items:
+                        if not items:
+                            meta["embed_allowed"] = False
+                            meta["availability_status"] = "unavailable"
+                        else:
                             item = items[0]
                             snip = item.get("snippet") or {}
                             cd = item.get("contentDetails") or {}
@@ -185,59 +208,151 @@ class YouTubeLearningService:
                             if snip.get("description"):
                                 meta["description"] = str(snip["description"]).strip()
                             meta["duration_sec"] = parse_iso8601_duration(cd.get("duration") or "")
-                            if "embeddable" in st:
-                                meta["embed_allowed"] = bool(st["embeddable"])
+                            if st.get("privacyStatus") == "private":
+                                meta["embed_allowed"] = False
+                                meta["availability_status"] = "unavailable"
+                            elif "embeddable" in st and not st["embeddable"]:
+                                meta["embed_allowed"] = False
+                                meta["availability_status"] = "embed_restricted"
                 except Exception:
                     logger.debug("YouTube Data API fetch failed for %s", video_id, exc_info=True)
 
             # 3. Best-effort public timedtext caption fetch (strictly honest if unavailable)
-            try:
-                tt = client.get(
-                    "https://www.youtube.com/api/timedtext",
-                    params={"lang": "en", "v": video_id},
-                )
-                if tt.status_code == 200 and tt.text and "<text" in tt.text:
-                    root = ET.fromstring(tt.text)
-                    lines = ["".join(el.itertext()).strip() for el in root.findall(".//text")]
-                    joined = " ".join(l for l in lines if l)
-                    if len(joined) >= 40:
-                        meta["transcript_text"] = joined[:30000]
-                        meta["transcript_status"] = "available"
-            except Exception:
-                pass
+            if meta["availability_status"] != "unavailable":
+                try:
+                    tt = client.get(
+                        "https://www.youtube.com/api/timedtext",
+                        params={"lang": "en", "v": video_id},
+                    )
+                    if tt.status_code == 200 and tt.text and "<text" in tt.text:
+                        root = ET.fromstring(tt.text)
+                        lines = ["".join(el.itertext()).strip() for el in root.findall(".//text")]
+                        joined = " ".join(l for l in lines if l)
+                        if len(joined) >= 40:
+                            meta["transcript_text"] = joined[:30000]
+                            meta["transcript_status"] = "available"
+                except Exception:
+                    pass
 
         if meta["description"]:
             meta["chapters"] = extract_chapters(meta["description"])
         return meta
 
     # ------------------------------------------------------------------
-    # Confidence-Aware Academic Classification
+    # AI + Lexical Confidence-Aware Academic Organization
     # ------------------------------------------------------------------
-    def classify_video(self, meta: Dict[str, Any]) -> Dict[str, Any]:
+    def _load_hierarchy_context(self) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
         subjects = self.repo.list_subjects(include_archived=False)
         goals = self.repo.list_academic_goals(status="active")
         nodes: List[Dict[str, Any]] = []
         for g in goals:
             nodes.extend(self.repo.list_academic_nodes(g["id"]))
+        return subjects, goals, nodes
 
-        text_blob = " ".join(
-            [
-                meta.get("title") or "",
-                meta.get("description") or "",
-                " ".join(c.get("title", "") for c in (meta.get("chapters") or [])),
-                (meta.get("transcript_text") or "")[:2000],
-            ]
-        ).lower()
+    def _try_ai_classify(
+        self,
+        meta: Dict[str, Any],
+        subjects: List[Dict[str, Any]],
+        nodes: List[Dict[str, Any]],
+    ) -> Optional[Dict[str, Any]]:
+        if self.brain is None or not hasattr(self.brain, "_call_gemini_or_ollama"):
+            return None
+        if not subjects and not nodes:
+            return None
+
+        subj_lines = [f"{s['id']}: {s['name']}" for s in subjects[:30]]
+        node_lines = [
+            f"{n['id']} | type={n.get('node_type')} | subject_id={n.get('subject_id')} | parent={n.get('parent_node_id')} | title={n['title']}"
+            for n in nodes[:80]
+        ]
+        transcript_note = (
+            f"Transcript excerpt:\n{meta['transcript_text'][:2500]}"
+            if meta.get("transcript_status") == "available" and meta.get("transcript_text")
+            else "Transcript: UNAVAILABLE (do not invent transcript details)."
+        )
+        chapters_str = "; ".join(c.get("title", "") for c in (meta.get("chapters") or [])[:15])
+        prompt = (
+            "Classify this educational YouTube video into the user's existing Study Space hierarchy.\n"
+            "Return ONLY valid JSON with keys:\n"
+            '{"subject_id": int|null, "chapter_node_id": str|null, "topic_node_id": str|null, '
+            '"subtopic_text": str, "suggested_new_topic": str, "confidence": float(0..1), "reason": str}\n'
+            "Rules:\n"
+            "- Only use existing IDs from the lists below. Never invent IDs.\n"
+            "- If uncertain or no good match, keep confidence < 0.70.\n\n"
+            f"Video Title: {meta.get('title')}\n"
+            f"Channel: {meta.get('channel_title')}\n"
+            f"Description: {(meta.get('description') or '')[:800]}\n"
+            f"Chapters: {chapters_str}\n"
+            f"{transcript_note}\n\n"
+            f"Subjects:\n{chr(10).join(subj_lines) or 'None'}\n\n"
+            f"Hierarchy Nodes:\n{chr(10).join(node_lines) or 'None'}\n"
+        )
+        try:
+            raw = self.brain._call_gemini_or_ollama(prompt)
+            if not raw:
+                return None
+            parsed = json.loads(_strip_json_fence(raw))
+            if not isinstance(parsed, dict):
+                return None
+            valid_sids = {int(s["id"]) for s in subjects}
+            valid_nids = {n["id"] for n in nodes}
+            sid = parsed.get("subject_id")
+            if sid is not None:
+                try:
+                    sid = int(sid)
+                except Exception:
+                    sid = None
+                if sid not in valid_sids:
+                    sid = None
+            cid = parsed.get("chapter_node_id")
+            if cid not in valid_nids:
+                cid = None
+            tid = parsed.get("topic_node_id")
+            if tid not in valid_nids:
+                tid = None
+            conf = max(0.0, min(1.0, float(parsed.get("confidence") or 0.0)))
+            return {
+                "subject_id": sid,
+                "chapter_node_id": cid,
+                "topic_node_id": tid,
+                "subtopic_text": str(parsed.get("subtopic_text") or "")[:180].strip(),
+                "suggested_new_topic": str(parsed.get("suggested_new_topic") or "")[:120].strip(),
+                "confidence": round(conf, 2),
+                "reason": str(parsed.get("reason") or "AI classification based on available metadata.")[:220],
+            }
+        except Exception:
+            return None
+
+    def classify_video(self, meta: Dict[str, Any]) -> Dict[str, Any]:
+        subjects, goals, nodes = self._load_hierarchy_context()
+        ai_res = self._try_ai_classify(meta, subjects, nodes)
+        if ai_res is not None and (ai_res["subject_id"] is not None or ai_res["topic_node_id"] is not None):
+            needs_confirm = ai_res["confidence"] < 0.70
+            return {
+                **ai_res,
+                "classification_status": "needs_review" if needs_confirm else "confirmed",
+                "needs_confirmation": needs_confirm,
+            }
+
+        text_parts = [
+            meta.get("title") or "",
+            meta.get("description") or "",
+            " ".join(c.get("title", "") for c in (meta.get("chapters") or [])),
+        ]
+        if meta.get("transcript_status") == "available" and meta.get("transcript_text"):
+            text_parts.append(meta["transcript_text"][:2500])
+        text_blob = " ".join(text_parts).lower()
         tokens = set(re.findall(r"[a-z0-9]{3,}", text_blob))
 
         best_subject_id: Optional[int] = None
         best_subject_score = 0.0
         for s in subjects:
-            s_tokens = set(re.findall(r"[a-z0-9]{3,}", (s.get("name") or "").lower()))
+            s_name = (s.get("name") or "").lower()
+            s_tokens = set(re.findall(r"[a-z0-9]{3,}", s_name))
             if not s_tokens:
                 continue
             overlap = len(tokens & s_tokens) / max(1, len(s_tokens))
-            if (s.get("name") or "").lower() in text_blob:
+            if s_name and s_name in text_blob:
                 overlap = max(overlap, 0.85)
             if overlap > best_subject_score:
                 best_subject_score = overlap
@@ -249,11 +364,12 @@ class YouTubeLearningService:
         for n in nodes:
             if best_subject_id is not None and n.get("subject_id") not in (None, best_subject_id):
                 continue
-            n_tokens = set(re.findall(r"[a-z0-9]{3,}", (n.get("title") or "").lower()))
+            n_title = (n.get("title") or "").lower()
+            n_tokens = set(re.findall(r"[a-z0-9]{3,}", n_title))
             if not n_tokens:
                 continue
             overlap = len(tokens & n_tokens) / max(1, len(n_tokens))
-            if (n.get("title") or "").lower() in text_blob:
+            if n_title and n_title in text_blob:
                 overlap = max(overlap, 0.82)
             if overlap > best_node_score:
                 best_node_score = overlap
@@ -271,30 +387,138 @@ class YouTubeLearningService:
                 "chapter_node_id": None,
                 "topic_node_id": None,
                 "subtopic_text": "",
+                "suggested_new_topic": "",
                 "confidence": 0.0,
                 "classification_status": "needs_review",
                 "needs_confirmation": True,
-                "reason": "No matching subject or topic found in your academic hierarchy. Please choose where to save this video.",
+                "reason": "No matching subject or topic found in your Study Space hierarchy. Please choose or create a location.",
             }
 
-        needs_confirm = confidence < 0.75
+        needs_confirm = confidence < 0.70
         return {
             "subject_id": best_subject_id,
             "chapter_node_id": best_chapter_id,
             "topic_node_id": best_topic_id,
             "subtopic_text": "",
+            "suggested_new_topic": "",
             "confidence": confidence,
             "classification_status": "needs_review" if needs_confirm else "confirmed",
             "needs_confirmation": needs_confirm,
             "reason": (
-                "Low-confidence match; please confirm the academic location."
+                "Classification confidence is below threshold; please confirm the Study Space topic."
                 if needs_confirm
-                else "Matched existing Study Space academic hierarchy."
+                else "Automatically associated with existing Study Space academic hierarchy."
             ),
         }
 
+    def ensure_topic_node(
+        self,
+        *,
+        title: str,
+        subject_id: Optional[int] = None,
+        goal_id: Optional[str] = None,
+        parent_node_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Finds an existing topic case-insensitively or creates one without duplicating."""
+        clean_title = (title or "").strip()[:120]
+        if not clean_title:
+            raise ValueError("Topic title is required.")
+        goals = self.repo.list_academic_goals(status="active")
+        target_goal_id = goal_id
+        if not target_goal_id and subject_id is not None:
+            for g in goals:
+                if g.get("subject_id") == subject_id:
+                    target_goal_id = g["id"]
+                    break
+        if not target_goal_id and goals:
+            target_goal_id = goals[0]["id"]
+        if not target_goal_id:
+            subj_name = "General Study"
+            if subject_id is not None:
+                for s in self.repo.list_subjects(include_archived=True):
+                    if int(s["id"]) == int(subject_id):
+                        subj_name = s["name"]
+                        break
+            created_goal = self.repo.create_academic_goal(
+                title=f"{subj_name} Plan",
+                subject_id=subject_id,
+            )
+            target_goal_id = created_goal["id"]
+
+        existing_nodes = self.repo.list_academic_nodes(target_goal_id)
+        for n in existing_nodes:
+            if (n.get("title") or "").strip().lower() == clean_title.lower():
+                return n
+
+        return self.repo.create_academic_node(
+            goal_id=target_goal_id,
+            node_type="topic",
+            title=clean_title,
+            parent_node_id=parent_node_id,
+            subject_id=subject_id,
+        )
+
     # ------------------------------------------------------------------
-    # CRUD, Progress & Notes
+    # Knowledge Library Synchronization
+    # ------------------------------------------------------------------
+    def _sync_to_knowledge_library(self, video: Dict[str, Any]) -> Optional[str]:
+        if self.knowledge is None:
+            return None
+        try:
+            topic_label = video.get("subtopic_text") or ""
+            if not topic_label and video.get("topic_node_id"):
+                node = self.repo.get_academic_node(video["topic_node_id"])
+                if node:
+                    topic_label = node.get("title") or ""
+
+            lines = [
+                f"# {video.get('title') or 'YouTube Video'}",
+                f"- Source URL: {video.get('url')}",
+                f"- Channel: {video.get('channel_title') or 'YouTube'}",
+                f"- Transcript Status: {video.get('transcript_status')}",
+            ]
+            if video.get("description"):
+                lines.append("\n## Description\n" + video["description"][:1500])
+            if video.get("chapters"):
+                ch_lines = [f"- {c.get('timestamp_sec', 0)}s: {c.get('title', '')}" for c in video["chapters"]]
+                lines.append("\n## Chapters\n" + "\n".join(ch_lines))
+            if video.get("transcript_status") == "available" and video.get("transcript_text"):
+                lines.append("\n## Transcript\n" + video["transcript_text"][:15000])
+            else:
+                lines.append("\n## Transcript\nTranscript/captions unavailable for this video.")
+            if video.get("ai_summary"):
+                lines.append("\n## Summary\n" + video["ai_summary"])
+
+            content_bytes = "\n".join(lines).encode("utf-8")
+            old_doc_id = (video.get("knowledge_doc_id") or "").strip()
+            if old_doc_id:
+                try:
+                    self.knowledge.delete_document(old_doc_id)
+                except Exception:
+                    pass
+
+            doc = self.knowledge.upload_document(
+                raw_bytes=content_bytes,
+                filename=f"youtube_{video['video_id']}.md",
+                title=f"[YouTube] {video.get('title') or video['video_id']}"[:140],
+                folder="YouTube Lectures",
+                tags=["youtube", "video"],
+                subject_id=video.get("subject_id"),
+                topic_text=topic_label[:90],
+            )
+            doc_id = doc["id"]
+            with self.repo._connect() as conn:
+                conn.execute(
+                    "UPDATE youtube_videos SET knowledge_doc_id = ? WHERE id = ?",
+                    (doc_id, video["id"]),
+                )
+            return doc_id
+        except Exception:
+            logger.debug("Knowledge library sync skipped for video %s", video.get("id"), exc_info=True)
+            return None
+
+    # ------------------------------------------------------------------
+    # CRUD, Genuine Progress & Notes
     # ------------------------------------------------------------------
     def add_video(
         self,
@@ -311,8 +535,9 @@ class YouTubeLearningService:
                 "SELECT * FROM youtube_videos WHERE video_id = ? AND owner_key = 'primary'", (vid,)
             ).fetchone()
             if existing:
+                decoded = self._decode_video(existing)
                 return {
-                    "video": self._decode_video(existing),
+                    "video": decoded,
                     "already_saved": True,
                     "classification": None,
                 }
@@ -332,12 +557,12 @@ class YouTubeLearningService:
             conn.execute(
                 """INSERT INTO youtube_videos
                    (id, owner_key, video_id, url, title, channel_title, description, thumbnail_url,
-                    duration_sec, embed_allowed, chapters_json, transcript_text, transcript_status,
+                    duration_sec, embed_allowed, availability_status, chapters_json, transcript_text, transcript_status,
                     ai_summary, classification_confidence, classification_status,
                     subject_id, chapter_node_id, topic_node_id, subtopic_text,
                     watched_sec, last_position_sec, progress_pct, completion_status,
-                    created_at, updated_at)
-                   VALUES (?, 'primary', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, 0, 0, 0.0, 'not_started', ?, ?)""",
+                    knowledge_doc_id, last_watch_token, created_at, updated_at)
+                   VALUES (?, 'primary', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, 0, 0, 0.0, 'not_started', '', '', ?, ?)""",
                 (
                     rec_id,
                     vid,
@@ -348,6 +573,7 @@ class YouTubeLearningService:
                     meta["thumbnail_url"],
                     int(meta["duration_sec"] or 0),
                     1 if meta["embed_allowed"] else 0,
+                    meta["availability_status"],
                     json.dumps(meta["chapters"]),
                     meta["transcript_text"],
                     meta["transcript_status"],
@@ -362,9 +588,13 @@ class YouTubeLearningService:
                 ),
             )
             row = conn.execute("SELECT * FROM youtube_videos WHERE id = ?", (rec_id,)).fetchone()
+        decoded = self._decode_video(row)
+        doc_id = self._sync_to_knowledge_library(decoded)
+        if doc_id:
+            decoded["knowledge_doc_id"] = doc_id
         self._emit_sync("youtube_updated")
         return {
-            "video": self._decode_video(row),
+            "video": decoded,
             "already_saved": False,
             "classification": cls,
         }
@@ -373,6 +603,7 @@ class YouTubeLearningService:
         self,
         *,
         subject_id: Optional[int] = None,
+        topic_node_id: Optional[str] = None,
         completion_status: Optional[str] = None,
         search: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
@@ -381,6 +612,9 @@ class YouTubeLearningService:
         if subject_id is not None:
             clauses.append("subject_id = ?")
             params.append(subject_id)
+        if topic_node_id:
+            clauses.append("topic_node_id = ?")
+            params.append(topic_node_id)
         if completion_status:
             clauses.append("completion_status = ?")
             params.append(completion_status)
@@ -412,18 +646,36 @@ class YouTubeLearningService:
         return v
 
     def update_video(self, record_id: str, updates: Dict[str, Any]) -> Dict[str, Any]:
+        clean = dict(updates)
+        new_topic_title = (clean.pop("new_topic_title", None) or "").strip()
+        goal_id = clean.pop("goal_id", None)
+        if new_topic_title:
+            cur = self.get_video(record_id)
+            subj = clean.get("subject_id", cur.get("subject_id"))
+            node = self.ensure_topic_node(
+                title=new_topic_title,
+                subject_id=subj,
+                goal_id=goal_id,
+                parent_node_id=clean.get("chapter_node_id", cur.get("chapter_node_id")),
+            )
+            clean["topic_node_id"] = node["id"]
+            if node.get("parent_node_id") and "chapter_node_id" not in clean:
+                clean["chapter_node_id"] = node["parent_node_id"]
+
         allowed = {
             "subject_id", "chapter_node_id", "topic_node_id", "subtopic_text",
-            "classification_status", "embed_allowed", "completion_status",
+            "classification_status", "embed_allowed", "availability_status", "completion_status",
         }
-        clean = {k: v for k, v in updates.items() if k in allowed}
-        if "embed_allowed" in clean:
-            clean["embed_allowed"] = 1 if clean["embed_allowed"] else 0
-        if not clean:
+        filtered = {k: v for k, v in clean.items() if k in allowed}
+        if "embed_allowed" in filtered:
+            filtered["embed_allowed"] = 1 if filtered["embed_allowed"] else 0
+            if not filtered["embed_allowed"] and "availability_status" not in filtered:
+                filtered["availability_status"] = "embed_restricted"
+        if not filtered:
             return self.get_video(record_id)
-        clean["updated_at"] = time.time()
-        sets = ", ".join(f"{k} = ?" for k in clean)
-        vals = list(clean.values()) + [record_id]
+        filtered["updated_at"] = time.time()
+        sets = ", ".join(f"{k} = ?" for k in filtered)
+        vals = list(filtered.values()) + [record_id]
         with self.repo._connect() as conn:
             cur = conn.execute(
                 f"UPDATE youtube_videos SET {sets} WHERE id = ? AND owner_key = 'primary'",
@@ -431,8 +683,12 @@ class YouTubeLearningService:
             )
             if cur.rowcount == 0:
                 raise KeyError(f"YouTube video '{record_id}' not found.")
+        updated = self.get_video(record_id)
+        if any(k in filtered for k in ("subject_id", "topic_node_id", "subtopic_text", "classification_status")):
+            self._sync_to_knowledge_library(updated)
+            updated = self.get_video(record_id)
         self._emit_sync("youtube_updated")
-        return self.get_video(record_id)
+        return updated
 
     def update_progress(
         self,
@@ -441,11 +697,19 @@ class YouTubeLearningService:
         last_position_sec: int,
         watched_delta_sec: int = 0,
         duration_sec: Optional[int] = None,
+        watch_token: Optional[str] = None,
     ) -> Dict[str, Any]:
         v = self.get_video(record_id)
         dur = max(0, int(duration_sec if duration_sec and duration_sec > 0 else v.get("duration_sec") or 0))
         pos = max(0, int(last_position_sec))
-        watched = max(0, int(v.get("watched_sec") or 0) + max(0, int(watched_delta_sec)))
+        if dur > 0:
+            pos = min(pos, dur)
+
+        clean_tok = (watch_token or "").strip()[:80]
+        is_duplicate_token = bool(clean_tok and clean_tok == (v.get("last_watch_token") or ""))
+        delta = 0 if is_duplicate_token else max(0, min(3600, int(watched_delta_sec)))
+        watched = max(0, int(v.get("watched_sec") or 0) + delta)
+
         pct = min(100.0, round((pos / dur) * 100.0, 1)) if dur > 0 else float(v.get("progress_pct") or 0.0)
         status = v.get("completion_status") or "not_started"
         if pct >= 90.0:
@@ -458,20 +722,28 @@ class YouTubeLearningService:
             conn.execute(
                 """UPDATE youtube_videos
                    SET duration_sec = ?, last_position_sec = ?, watched_sec = ?,
-                       progress_pct = ?, completion_status = ?, last_watched_at = ?, updated_at = ?
+                       progress_pct = ?, completion_status = ?, last_watch_token = ?,
+                       last_watched_at = ?, updated_at = ?
                    WHERE id = ? AND owner_key = 'primary'""",
-                (dur, pos, watched, pct, status, now, now, record_id),
+                (dur, pos, watched, pct, status, clean_tok or v.get("last_watch_token") or "", now, now, record_id),
             )
         self._emit_sync("youtube_updated")
         return self.get_video(record_id)
 
     def delete_video(self, record_id: str) -> Dict[str, Any]:
+        v = self.get_video(record_id)
+        doc_id = (v.get("knowledge_doc_id") or "").strip()
         with self.repo._connect() as conn:
             cur = conn.execute(
                 "DELETE FROM youtube_videos WHERE id = ? AND owner_key = 'primary'", (record_id,)
             )
             if cur.rowcount == 0:
                 raise KeyError(f"YouTube video '{record_id}' not found.")
+        if doc_id and self.knowledge is not None:
+            try:
+                self.knowledge.delete_document(doc_id)
+            except Exception:
+                pass
         self._emit_sync("youtube_updated")
         return {"deleted": True, "id": record_id}
 
@@ -529,7 +801,6 @@ class YouTubeLearningService:
                 summary_text = ""
 
         if not summary_text:
-            # Deterministic extractive summary fallback
             sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", transcript) if len(s.strip()) > 25]
             summary_text = " ".join(sentences[:5]) or transcript[:500]
 
@@ -538,6 +809,8 @@ class YouTubeLearningService:
                 "UPDATE youtube_videos SET ai_summary = ?, updated_at = ? WHERE id = ?",
                 (summary_text, time.time(), record_id),
             )
+        updated = self.get_video(record_id)
+        self._sync_to_knowledge_library(updated)
         self._emit_sync("youtube_updated")
         return {"summary": summary_text, "transcript_status": v["transcript_status"]}
 

@@ -18,9 +18,12 @@ class YouTubeUpdateRequest(BaseModel):
     subject_id: Optional[int] = None
     chapter_node_id: Optional[str] = None
     topic_node_id: Optional[str] = None
+    new_topic_title: Optional[str] = Field(default=None, max_length=120)
+    goal_id: Optional[str] = Field(default=None, max_length=80)
     subtopic_text: Optional[str] = Field(default=None, max_length=200)
     classification_status: Optional[str] = Field(default=None, pattern="^(confirmed|needs_review|unclassified)$")
     embed_allowed: Optional[bool] = None
+    availability_status: Optional[str] = Field(default=None, pattern="^(available|embed_restricted|unavailable)$")
     completion_status: Optional[str] = Field(default=None, pattern="^(not_started|in_progress|completed)$")
 
 
@@ -28,6 +31,7 @@ class YouTubeProgressRequest(BaseModel):
     last_position_sec: int = Field(ge=0)
     watched_delta_sec: int = Field(default=0, ge=0, le=3600)
     duration_sec: Optional[int] = Field(default=None, ge=0)
+    watch_token: Optional[str] = Field(default=None, max_length=80)
 
 
 class YouTubeNoteCreateRequest(BaseModel):
@@ -50,12 +54,14 @@ def create_youtube_router(*, require_auth_dep: Any, service: Any) -> APIRouter:
     @router.get("")
     async def list_youtube_videos(
         subject_id: Optional[int] = Query(default=None),
+        topic_node_id: Optional[str] = Query(default=None),
         completion_status: Optional[str] = Query(default=None),
         search: Optional[str] = Query(default=None, max_length=120),
     ):
         return {
             "videos": service.list_videos(
                 subject_id=subject_id,
+                topic_node_id=topic_node_id,
                 completion_status=completion_status,
                 search=search,
             )
@@ -98,6 +104,7 @@ def create_youtube_router(*, require_auth_dep: Any, service: Any) -> APIRouter:
                     last_position_sec=req.last_position_sec,
                     watched_delta_sec=req.watched_delta_sec,
                     duration_sec=req.duration_sec,
+                    watch_token=req.watch_token,
                 )
             }
         except KeyError as exc:

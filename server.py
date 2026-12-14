@@ -110,6 +110,7 @@ youtube_service = YouTubeLearningService(
     repo=study_repo,
     brain=brain,
     assessments=assessment_service,
+    knowledge=knowledge_library,
     notify=lambda payload: threadsafe_broadcast(payload),
 )
 unified_dashboard = UnifiedDashboardService(

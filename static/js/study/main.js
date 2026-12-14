@@ -219,6 +219,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         onQuizGenerated: () => {
             if (assessmentsCtrl) assessmentsCtrl.refresh();
         },
+        onLibraryChanged: () => {
+            if (knowledgeCtrl) knowledgeCtrl.refresh();
+            if (academicCtrl) academicCtrl.refresh();
+        },
     });
 
     async function refreshDashboard() {

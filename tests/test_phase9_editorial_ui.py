@@ -100,6 +100,8 @@ async def run_phase9_e2e() -> dict:
         patch.object(srv_mod.brain.mode_manager, "study_repo", tmp_repo),
         patch.object(srv_mod.brain.mode_manager, "stop", lambda: None),
         patch.object(srv_mod.unified_dashboard, "repo", tmp_repo),
+        patch.object(srv_mod.knowledge_library, "repo", tmp_repo),
+        patch.object(srv_mod.youtube_service, "repo", tmp_repo),
     ]
     for p in patches:
         p.start()
@@ -300,10 +302,19 @@ async def run_phase9_e2e() -> dict:
             await asyncio.sleep(0.15)
         await asyncio.sleep(0.5)
 
-        for tab in ("subjects", "academic", "tasks", "planner", "notes", "flashcards", "library", "videos", "assessments", "mentor", "analytics", "focus"):
+        for tab in ("subjects", "academic", "tasks", "planner", "notes", "flashcards", "library", "assessments", "mentor", "analytics", "focus", "videos"):
             await cdp.eval(f"document.querySelector('[data-desk-tab=\"{tab}\"]').click()")
             vis = await cdp.eval(f"!document.getElementById('desk-pane-{tab}').classList.contains('hidden')")
             assert vis, f"Tab {tab} did not become visible"
+
+        yt_ui = await cdp.eval("""({
+            hasHost: !!document.getElementById('yt-player-host'),
+            hasWatched: !!document.getElementById('yt-watched-badge'),
+            hasAvail: !!document.getElementById('yt-availability-badge'),
+            hasNewTopic: !!document.getElementById('yt-new-topic-input'),
+            openExtHiddenInitially: document.getElementById('yt-open-external').classList.contains('hidden'),
+        })""")
+        assert all(yt_ui.values()), f"YouTube UI elements check failed: {yt_ui}"
 
         # 5. Mobile 390x844 overflow check
         await cdp.call("Emulation.setDeviceMetricsOverride", {

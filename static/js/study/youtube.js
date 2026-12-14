@@ -1,4 +1,4 @@
-/* Phase 8.1: YouTube Learning Integration Controller */
+/* Phase 8.1 / 9: YouTube Learning Integration Controller */
 
 import { apiRequest, showToast } from './api.js';
 
@@ -20,7 +20,42 @@ function fmtTime(sec) {
         : `${m}:${String(r).padStart(2, '0')}`;
 }
 
-export function initYouTubeController({ onQuizGenerated } = {}) {
+let ytApiPromise = null;
+
+function ensureYouTubeIframeApi() {
+    if (window.YT && typeof window.YT.Player === 'function') {
+        return Promise.resolve(window.YT);
+    }
+    if (ytApiPromise) return ytApiPromise;
+    ytApiPromise = new Promise((resolve) => {
+        const prevReady = window.onYouTubeIframeAPIReady;
+        let done = false;
+        const finish = (yt) => {
+            if (done) return;
+            done = true;
+            resolve(yt || null);
+        };
+        window.onYouTubeIframeAPIReady = () => {
+            if (typeof prevReady === 'function') {
+                try { prevReady(); } catch (e) {}
+            }
+            finish(window.YT);
+        };
+        if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
+            const tag = document.createElement('script');
+            tag.src = 'https://www.youtube.com/iframe_api';
+            tag.async = true;
+            tag.onerror = () => finish(null);
+            document.head.appendChild(tag);
+        }
+        setTimeout(() => {
+            finish(window.YT && typeof window.YT.Player === 'function' ? window.YT : null);
+        }, 4500);
+    });
+    return ytApiPromise;
+}
+
+export function initYouTubeController({ onQuizGenerated, onLibraryChanged } = {}) {
     const addForm = document.getElementById('yt-add-form');
     const addBtn = document.getElementById('yt-add-btn');
     const urlInput = document.getElementById('yt-url-input');
@@ -39,7 +74,10 @@ export function initYouTubeController({ onQuizGenerated } = {}) {
     const embedWrap = document.getElementById('yt-embed-wrap');
     const iframe = document.getElementById('yt-iframe');
     const embedFallback = document.getElementById('yt-embed-fallback');
+    const fallbackLink = document.getElementById('yt-fallback-link');
     const progressBadge = document.getElementById('yt-progress-badge');
+    const watchedBadge = document.getElementById('yt-watched-badge');
+    const availabilityBadge = document.getElementById('yt-availability-badge');
     const transcriptBadge = document.getElementById('yt-transcript-badge');
     const posInput = document.getElementById('yt-pos-input');
     const savePosBtn = document.getElementById('yt-save-pos-btn');
@@ -51,6 +89,7 @@ export function initYouTubeController({ onQuizGenerated } = {}) {
     const classMsg = document.getElementById('yt-classification-msg');
     const assignSubject = document.getElementById('yt-assign-subject');
     const assignTopic = document.getElementById('yt-assign-topic');
+    const newTopicInput = document.getElementById('yt-new-topic-input');
     const saveClassBtn = document.getElementById('yt-save-class-btn');
     const summaryBox = document.getElementById('yt-summary-box');
 
@@ -61,12 +100,270 @@ export function initYouTubeController({ onQuizGenerated } = {}) {
 
     let activeVideo = null;
     let searchDebounce = null;
+    let ytPlayer = null;
+    let ytPlayerReady = false;
+    let loadedYoutubeVideoId = '';
+
+    // Real wall-clock playback tracker (ignores playbackRate and seek jumps)
+    let isPlaying = false;
+    let playSegmentStartedMs = 0;
+    let pendingWatchMs = 0;
+    let flushTimer = null;
+    let watchTokenSeq = 0;
+    let flushing = false;
+
+    function stopTrackingClock() {
+        if (isPlaying && playSegmentStartedMs > 0) {
+            pendingWatchMs += Math.max(0, Date.now() - playSegmentStartedMs);
+        }
+        isPlaying = false;
+        playSegmentStartedMs = 0;
+    }
+
+    function startTrackingClock() {
+        if (!isPlaying) {
+            isPlaying = true;
+            playSegmentStartedMs = Date.now();
+        }
+    }
+
+    function currentPlayerPositionSec() {
+        if (ytPlayer && ytPlayerReady && typeof ytPlayer.getCurrentTime === 'function') {
+            try {
+                const t = Number(ytPlayer.getCurrentTime());
+                if (Number.isFinite(t) && t >= 0) return Math.floor(t);
+            } catch (e) {}
+        }
+        return Math.max(0, Math.floor(Number((posInput && posInput.value) || (activeVideo && activeVideo.last_position_sec) || 0)));
+    }
+
+    function currentPlayerDurationSec() {
+        if (ytPlayer && ytPlayerReady && typeof ytPlayer.getDuration === 'function') {
+            try {
+                const d = Number(ytPlayer.getDuration());
+                if (Number.isFinite(d) && d > 0) return Math.floor(d);
+            } catch (e) {}
+        }
+        return Number((activeVideo && activeVideo.duration_sec) || 0) || undefined;
+    }
+
+    function updateProgressBadges(v) {
+        if (!v) return;
+        if (progressBadge) progressBadge.textContent = `${Math.round(v.progress_pct || 0)}% (${v.completion_status})`;
+        if (watchedBadge) watchedBadge.textContent = `Actual watch: ${fmtTime(v.watched_sec || 0)}`;
+        if (activeMeta) {
+            activeMeta.textContent = `${v.channel_title || 'YouTube'} · ${v.duration_sec ? fmtTime(v.duration_sec) : 'Duration unknown'} · Watched ${fmtTime(v.watched_sec || 0)}`;
+        }
+    }
+
+    async function flushWatchProgress({ keepalive = false, forcePos = false } = {}) {
+        if (!activeVideo) return;
+        if (flushing && !keepalive) return;
+
+        if (isPlaying && playSegmentStartedMs > 0) {
+            const now = Date.now();
+            pendingWatchMs += Math.max(0, now - playSegmentStartedMs);
+            playSegmentStartedMs = now;
+        }
+
+        const deltaSec = Math.floor(pendingWatchMs / 1000);
+        if (deltaSec <= 0 && !forcePos) return;
+
+        const consumedMs = deltaSec * 1000;
+        pendingWatchMs = Math.max(0, pendingWatchMs - consumedMs);
+
+        const posSec = currentPlayerPositionSec();
+        const durSec = currentPlayerDurationSec();
+        if (posInput && !posInput.matches(':focus')) posInput.value = String(posSec);
+        if (noteTs && !noteTs.matches(':focus')) noteTs.value = String(posSec);
+
+        watchTokenSeq += 1;
+        const watchToken = `${activeVideo.id}:${watchTokenSeq}:${Date.now()}`;
+        const url = `/api/study/youtube/${encodeURIComponent(activeVideo.id)}/progress`;
+        const payload = {
+            last_position_sec: posSec,
+            watched_delta_sec: deltaSec,
+            duration_sec: durSec,
+            watch_token: watchToken,
+        };
+
+        if (keepalive) {
+            try {
+                fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                    keepalive: true,
+                }).catch(() => {});
+            } catch (e) {}
+            return;
+        }
+
+        flushing = true;
+        try {
+            const res = await apiRequest(url, { method: 'POST', json: payload });
+            if (res && res.video && activeVideo && res.video.id === activeVideo.id) {
+                activeVideo = res.video;
+                updateProgressBadges(activeVideo);
+                updateListItemMeta(activeVideo);
+            }
+        } catch (e) {
+            // Re-credit unsent delta cleanly if request fails
+            pendingWatchMs += consumedMs;
+        } finally {
+            flushing = false;
+        }
+    }
+
+    function updateListItemMeta(v) {
+        if (!videosList || !v) return;
+        const row = videosList.querySelector(`[data-yt-id="${CSS.escape(v.id)}"] .mgmt-item-meta`);
+        if (row) {
+            row.textContent = `${v.channel_title || 'YouTube'} · ${Math.round(v.progress_pct || 0)}% · ${fmtTime(v.watched_sec || 0)} watched · ${v.completion_status}`;
+        }
+    }
+
+    function startFlushHeartbeat() {
+        if (flushTimer) clearInterval(flushTimer);
+        flushTimer = setInterval(() => {
+            if (isPlaying) {
+                flushWatchProgress();
+            }
+        }, 10000);
+    }
+
+    function destroyYouTubePlayer() {
+        stopTrackingClock();
+        pendingWatchMs = 0;
+        ytPlayerReady = false;
+        loadedYoutubeVideoId = '';
+        if (ytPlayer && typeof ytPlayer.destroy === 'function') {
+            try { ytPlayer.destroy(); } catch (e) {}
+        }
+        ytPlayer = null;
+        if (embedWrap && !document.getElementById('yt-player-host')) {
+            const host = document.createElement('div');
+            host.id = 'yt-player-host';
+            host.style.cssText = 'position:absolute; top:0; left:0; width:100%; height:100%;';
+            embedWrap.prepend(host);
+        }
+    }
+
+    async function handlePlayerError(errCode) {
+        stopTrackingClock();
+        pendingWatchMs = 0;
+        const unavailableCodes = new Set([100]);
+        const availability = unavailableCodes.has(Number(errCode)) ? 'unavailable' : 'embed_restricted';
+        showEmbedFallback(availability);
+        if (activeVideo) {
+            try {
+                const res = await apiRequest(`/api/study/youtube/${encodeURIComponent(activeVideo.id)}`, {
+                    method: 'PATCH',
+                    json: { embed_allowed: false, availability_status: availability },
+                });
+                if (res && res.video) activeVideo = res.video;
+            } catch (e) {}
+        }
+    }
+
+    function showEmbedFallback(status = 'embed_restricted') {
+        if (embedWrap) embedWrap.classList.add('hidden');
+        if (embedFallback) {
+            embedFallback.classList.remove('hidden');
+            const url = (activeVideo && activeVideo.url) || '#';
+            const msg = status === 'unavailable'
+                ? 'This video appears unavailable, private, or deleted on YouTube.'
+                : 'Embedding is restricted by the video owner.';
+            embedFallback.innerHTML = `${esc(msg)} <a id="yt-fallback-link" href="${esc(url)}" target="_blank" rel="noopener" class="pill-btn btn-mini" style="margin-left:0.4rem;">Open on YouTube ↗</a>`;
+        }
+        if (openExternal) {
+            openExternal.classList.remove('hidden');
+            if (activeVideo) openExternal.href = activeVideo.url;
+        }
+        if (availabilityBadge) {
+            availabilityBadge.textContent = status === 'unavailable' ? 'Status: Unavailable' : 'Embed: Restricted';
+        }
+    }
+
+    async function mountOrLoadEmbed(v) {
+        const startSec = Math.max(0, Math.floor(Number(v.last_position_sec || 0)));
+        if (embedWrap) embedWrap.classList.remove('hidden');
+        if (embedFallback) embedFallback.classList.add('hidden');
+        if (openExternal) openExternal.classList.add('hidden');
+        if (availabilityBadge) availabilityBadge.textContent = 'Embed: Ready';
+
+        const YT = await ensureYouTubeIframeApi();
+        if (!activeVideo || activeVideo.id !== v.id) return;
+
+        if (YT && typeof YT.Player === 'function') {
+            if (iframe) iframe.classList.add('hidden');
+            if (ytPlayer && ytPlayerReady && loadedYoutubeVideoId === v.video_id && typeof ytPlayer.seekTo === 'function') {
+                ytPlayer.seekTo(startSec, true);
+                return;
+            }
+            if (ytPlayer && ytPlayerReady && typeof ytPlayer.cueVideoById === 'function') {
+                loadedYoutubeVideoId = v.video_id;
+                ytPlayer.cueVideoById({ videoId: v.video_id, startSeconds: startSec });
+                return;
+            }
+
+            destroyYouTubePlayer();
+            loadedYoutubeVideoId = v.video_id;
+            const hostEl = document.getElementById('yt-player-host');
+            if (!hostEl) return;
+
+            ytPlayer = new YT.Player(hostEl, {
+                videoId: v.video_id,
+                playerVars: {
+                    enablejsapi: 1,
+                    rel: 0,
+                    modestbranding: 1,
+                    start: startSec,
+                    origin: window.location.origin,
+                },
+                events: {
+                    onReady: (ev) => {
+                        ytPlayerReady = true;
+                        if (startSec > 0 && ev.target && typeof ev.target.seekTo === 'function') {
+                            try { ev.target.seekTo(startSec, true); } catch (e) {}
+                        }
+                    },
+                    onStateChange: (ev) => {
+                        const state = ev.data;
+                        if (state === YT.PlayerState.PLAYING) {
+                            startTrackingClock();
+                            startFlushHeartbeat();
+                        } else if (
+                            state === YT.PlayerState.PAUSED ||
+                            state === YT.PlayerState.BUFFERING ||
+                            state === YT.PlayerState.ENDED ||
+                            state === YT.PlayerState.CUED
+                        ) {
+                            stopTrackingClock();
+                            flushWatchProgress({ forcePos: state === YT.PlayerState.PAUSED || state === YT.PlayerState.ENDED });
+                        }
+                    },
+                    onError: (ev) => {
+                        handlePlayerError(ev && ev.data);
+                    },
+                },
+            });
+        } else if (iframe) {
+            // Fallback plain iframe if YouTube IFrame API JS cannot load (e.g. offline test env)
+            iframe.classList.remove('hidden');
+            iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(v.video_id)}?enablejsapi=1&rel=0&start=${startSec}`;
+        }
+    }
 
     function seekPlayerTo(sec) {
         const s = Math.max(0, Math.floor(Number(sec || 0)));
         if (posInput) posInput.value = String(s);
         if (noteTs) noteTs.value = String(s);
-        if (iframe && iframe.contentWindow) {
+        // Reset active play segment so seeking cannot count skipped video spans
+        if (isPlaying) playSegmentStartedMs = Date.now();
+        if (ytPlayer && ytPlayerReady && typeof ytPlayer.seekTo === 'function') {
+            try { ytPlayer.seekTo(s, true); } catch (e) {}
+        } else if (iframe && iframe.contentWindow) {
             try {
                 iframe.contentWindow.postMessage(
                     JSON.stringify({ event: 'command', func: 'seekTo', args: [s, true] }),
@@ -116,7 +413,7 @@ export function initYouTubeController({ onQuizGenerated } = {}) {
                 <div class="mgmt-item" data-yt-id="${esc(v.id)}">
                     <div class="mgmt-item-main" style="cursor:pointer;" data-yt-open="${esc(v.id)}">
                         <div class="mgmt-item-title">${esc(v.title)}</div>
-                        <div class="mgmt-item-meta">${esc(v.channel_title || 'YouTube')} · ${Math.round(v.progress_pct || 0)}% · ${esc(v.completion_status)}</div>
+                        <div class="mgmt-item-meta">${esc(v.channel_title || 'YouTube')} · ${Math.round(v.progress_pct || 0)}% · ${esc(fmtTime(v.watched_sec || 0))} watched · ${esc(v.completion_status)}</div>
                     </div>
                     <button type="button" class="btn-secondary btn-mini" data-yt-del="${esc(v.id)}">Delete</button>
                 </div>
@@ -131,12 +428,14 @@ export function initYouTubeController({ onQuizGenerated } = {}) {
                     try {
                         await apiRequest(`/api/study/youtube/${encodeURIComponent(btn.dataset.ytDel)}`, { method: 'DELETE' });
                         if (activeVideo && activeVideo.id === btn.dataset.ytDel) {
+                            destroyYouTubePlayer();
                             activeVideo = null;
                             if (playerPanel) playerPanel.classList.add('hidden');
                             if (emptyBox) emptyBox.classList.remove('hidden');
                         }
                         showToast('Video removed.');
                         await refresh();
+                        if (onLibraryChanged) onLibraryChanged();
                     } catch (e) {
                         btn.disabled = false;
                         showToast(e.message);
@@ -149,47 +448,60 @@ export function initYouTubeController({ onQuizGenerated } = {}) {
     }
 
     async function loadVideo(id) {
+        if (activeVideo && activeVideo.id !== id) {
+            stopTrackingClock();
+            await flushWatchProgress({ forcePos: true });
+        }
         try {
             const res = await apiRequest(`/api/study/youtube/${encodeURIComponent(id)}`);
-            renderActiveVideo(res.video);
+            renderActiveVideo(res.video, { reloadPlayer: true });
         } catch (e) {
             showToast(e.message);
         }
     }
 
-    function renderActiveVideo(v) {
+    function renderActiveVideo(v, { reloadPlayer = false } = {}) {
+        const switching = !activeVideo || activeVideo.id !== v.id || reloadPlayer;
         activeVideo = v;
         if (emptyBox) emptyBox.classList.add('hidden');
         if (playerPanel) playerPanel.classList.remove('hidden');
         if (activeTitle) activeTitle.textContent = v.title || 'YouTube Video';
-        if (activeMeta) activeMeta.textContent = `${v.channel_title || 'YouTube'} · ${v.duration_sec ? fmtTime(v.duration_sec) : 'Duration unknown'}`;
         if (openExternal) openExternal.href = v.url;
+        if (fallbackLink) fallbackLink.href = v.url;
         if (posInput) posInput.value = String(v.last_position_sec || 0);
+        if (noteTs) noteTs.value = String(v.last_position_sec || 0);
 
-        if (v.embed_allowed) {
-            if (embedWrap) embedWrap.classList.remove('hidden');
-            if (embedFallback) embedFallback.classList.add('hidden');
-            if (iframe) {
-                const start = Math.max(0, Number(v.last_position_sec || 0));
-                iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(v.video_id)}?enablejsapi=1&rel=0&start=${start}`;
-            }
+        updateProgressBadges(v);
+
+        if (v.embed_allowed && (v.availability_status || 'available') === 'available') {
+            if (switching) mountOrLoadEmbed(v);
         } else {
-            if (embedWrap) embedWrap.classList.add('hidden');
-            if (embedFallback) embedFallback.classList.remove('hidden');
+            destroyYouTubePlayer();
+            showEmbedFallback(v.availability_status || 'embed_restricted');
         }
 
-        if (progressBadge) progressBadge.textContent = `${Math.round(v.progress_pct || 0)}% (${v.completion_status})`;
         if (transcriptBadge) {
-            transcriptBadge.textContent = v.transcript_status === 'available'
-                ? 'Transcript: Available'
-                : 'Transcript: Unavailable';
+            const avail = v.transcript_status === 'available';
+            transcriptBadge.textContent = avail ? 'Transcript: Available' : 'Transcript: Unavailable';
+            if (summarizeBtn) {
+                summarizeBtn.title = avail
+                    ? 'Summarize accessible transcript'
+                    : 'Transcript unavailable for this video';
+            }
         }
         if (assignSubject) assignSubject.value = v.subject_id ? String(v.subject_id) : '';
         if (assignTopic) assignTopic.value = v.topic_node_id ? String(v.topic_node_id) : '';
+        if (newTopicInput) {
+            newTopicInput.value = (v.classification_status === 'needs_review' && v.suggested_new_topic)
+                ? v.suggested_new_topic
+                : '';
+        }
         if (classMsg) {
+            const pct = Math.round((v.classification_confidence || 0) * 100);
+            const reasonText = v.classification_reason ? ` — ${v.classification_reason}` : '';
             classMsg.textContent = v.classification_status === 'needs_review'
-                ? `Classification needs confirmation (confidence ${Math.round((v.classification_confidence || 0) * 100)}%).`
-                : `Academic location confirmed (${Math.round((v.classification_confidence || 0) * 100)}% confidence).`;
+                ? `Classification needs confirmation (${pct}% confidence)${reasonText}`
+                : `Academic location confirmed (${pct}% confidence)${reasonText}`;
         }
         if (summaryBox) {
             if (v.ai_summary) {
@@ -273,6 +585,7 @@ export function initYouTubeController({ onQuizGenerated } = {}) {
                 showToast(res.already_saved ? 'Video already in Study Space.' : 'Video added!');
                 await refresh();
                 if (res.video) await loadVideo(res.video.id);
+                if (onLibraryChanged) onLibraryChanged();
             } catch (e) {
                 showToast(e.message);
             } finally {
@@ -299,9 +612,15 @@ export function initYouTubeController({ onQuizGenerated } = {}) {
             const pos = Math.max(0, Math.floor(Number((posInput && posInput.value) || 0)));
             savePosBtn.disabled = true;
             try {
+                watchTokenSeq += 1;
                 const res = await apiRequest(`/api/study/youtube/${encodeURIComponent(activeVideo.id)}/progress`, {
                     method: 'POST',
-                    json: { last_position_sec: pos, watched_delta_sec: 0 },
+                    json: {
+                        last_position_sec: pos,
+                        watched_delta_sec: 0,
+                        duration_sec: currentPlayerDurationSec(),
+                        watch_token: `${activeVideo.id}:manual:${watchTokenSeq}:${Date.now()}`,
+                    },
                 });
                 renderActiveVideo(res.video);
                 showToast(`Saved resume position at ${fmtTime(pos)}.`);
@@ -321,14 +640,21 @@ export function initYouTubeController({ onQuizGenerated } = {}) {
             try {
                 const updates = { classification_status: 'confirmed' };
                 if (assignSubject && assignSubject.value) updates.subject_id = Number(assignSubject.value);
-                if (assignTopic && assignTopic.value) updates.topic_node_id = assignTopic.value;
+                const newTitle = newTopicInput ? newTopicInput.value.trim() : '';
+                if (newTitle) {
+                    updates.new_topic_title = newTitle;
+                } else if (assignTopic && assignTopic.value) {
+                    updates.topic_node_id = assignTopic.value;
+                }
                 const res = await apiRequest(`/api/study/youtube/${encodeURIComponent(activeVideo.id)}`, {
                     method: 'PATCH',
                     json: updates,
                 });
+                await refreshSelectors();
                 renderActiveVideo(res.video);
                 showToast('Academic location saved.');
                 await refresh();
+                if (onLibraryChanged) onLibraryChanged();
             } catch (e) {
                 showToast(e.message);
             } finally {
@@ -404,10 +730,11 @@ export function initYouTubeController({ onQuizGenerated } = {}) {
             ev.preventDefault();
             if (!activeVideo) return;
             try {
+                const ts = Number(noteTs ? noteTs.value : currentPlayerPositionSec()) || 0;
                 await apiRequest(`/api/study/youtube/${encodeURIComponent(activeVideo.id)}/notes`, {
                     method: 'POST',
                     json: {
-                        timestamp_sec: Number(noteTs ? noteTs.value : 0) || 0,
+                        timestamp_sec: ts,
                         content: noteText.value.trim(),
                     },
                 });
@@ -418,6 +745,11 @@ export function initYouTubeController({ onQuizGenerated } = {}) {
             }
         });
     }
+
+    window.addEventListener('pagehide', () => {
+        stopTrackingClock();
+        flushWatchProgress({ keepalive: true, forcePos: true });
+    });
 
     refreshSelectors();
     refresh();

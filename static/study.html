@@ -997,17 +997,20 @@
                                     <div id="yt-active-title" class="desk-subcard-title">Video Title</div>
                                     <div id="yt-active-meta" class="mgmt-item-meta"></div>
                                 </div>
-                                <a id="yt-open-external" href="#" target="_blank" rel="noopener" class="pill-btn btn-mini">Open on YouTube ↗</a>
+                                <a id="yt-open-external" href="#" target="_blank" rel="noopener" class="pill-btn btn-mini hidden">Open on YouTube ↗</a>
                             </div>
                             <div id="yt-embed-wrap" style="position:relative; padding-bottom:56.25%; height:0; overflow:hidden; border-radius:0.65rem; border:1px solid var(--border-soft); background:#0b0908; margin-bottom:0.65rem;">
-                                <iframe id="yt-iframe" title="YouTube Video Player" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="position:absolute; top:0; left:0; width:100%; height:100%; border:0;"></iframe>
+                                <div id="yt-player-host" style="position:absolute; top:0; left:0; width:100%; height:100%;"></div>
+                                <iframe id="yt-iframe" class="hidden" title="YouTube Video Player" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="position:absolute; top:0; left:0; width:100%; height:100%; border:0;"></iframe>
                             </div>
                             <div id="yt-embed-fallback" class="hidden mgmt-empty" style="margin-bottom:0.65rem;">
-                                Embedding is unavailable for this video. Use <strong>Open on YouTube ↗</strong> above to watch.
+                                Embedding is unavailable or restricted for this video. <a id="yt-fallback-link" href="#" target="_blank" rel="noopener" class="pill-btn btn-mini" style="margin-left:0.4rem;">Open on YouTube ↗</a>
                             </div>
 
                             <div class="form-actions-inline" style="margin-bottom:0.65rem; flex-wrap:wrap; gap:0.4rem;">
                                 <span id="yt-progress-badge" class="badge-soft badge-amber">0% watched</span>
+                                <span id="yt-watched-badge" class="badge-soft">Actual watch: 0:00</span>
+                                <span id="yt-availability-badge" class="badge-soft">Embed: Ready</span>
                                 <span id="yt-transcript-badge" class="badge-soft">Transcript: checking</span>
                                 <input id="yt-pos-input" type="number" min="0" class="academia-field" style="max-width:85px;" placeholder="Pos (s)" aria-label="Resume position in seconds">
                                 <button id="yt-save-pos-btn" type="button" class="pill-btn btn-mini">Save Pos</button>
@@ -1019,13 +1022,14 @@
 
                             <div id="yt-classification-box" class="mgmt-item" style="margin-bottom:0.65rem;">
                                 <div class="mgmt-item-meta" id="yt-classification-msg"></div>
-                                <div class="form-actions-inline" style="margin-top:0.35rem;">
-                                    <select id="yt-assign-subject" class="academia-select" aria-label="Assign Subject" style="max-width:170px;">
+                                <div class="form-actions-inline" style="margin-top:0.35rem; flex-wrap:wrap; gap:0.35rem;">
+                                    <select id="yt-assign-subject" class="academia-select" aria-label="Assign Subject" style="max-width:160px;">
                                         <option value="">Select Subject</option>
                                     </select>
-                                    <select id="yt-assign-topic" class="academia-select" aria-label="Assign Topic" style="max-width:170px;">
+                                    <select id="yt-assign-topic" class="academia-select" aria-label="Assign Topic" style="max-width:165px;">
                                         <option value="">Select Topic</option>
                                     </select>
+                                    <input id="yt-new-topic-input" type="text" class="academia-field" placeholder="Or create new topic..." maxlength="120" style="max-width:170px;" aria-label="Create new topic if needed">
                                     <button id="yt-save-class-btn" type="button" class="btn-primary-amber btn-mini-primary">Confirm Location</button>
                                 </div>
                             </div>

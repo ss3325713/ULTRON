@@ -752,6 +752,9 @@ class StudyRepository:
                 conn, "cornell_notes", "session_id", "INTEGER REFERENCES study_sessions(id) ON DELETE SET NULL"
             )
             self._ensure_column(conn, "cornell_notes", "updated_at", "REAL DEFAULT 0.0")
+            self._ensure_column(conn, "youtube_videos", "availability_status", "TEXT NOT NULL DEFAULT 'available'")
+            self._ensure_column(conn, "youtube_videos", "knowledge_doc_id", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "youtube_videos", "last_watch_token", "TEXT NOT NULL DEFAULT ''")
 
             # 3. Child tables referencing study_sessions / cornell_notes
             ddl_child = """
