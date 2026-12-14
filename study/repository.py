@@ -785,6 +785,8 @@ class StudyRepository:
             actual_min = round((end_ts - start_ts) / 60.0, 2)
 
         t_mode = timer_mode if timer_mode in ("countdown", "stopwatch") else "countdown"
+        clean_subject = (subject or "").strip() or "Core Learning"
+        resolved_subject_id = self.sync_subject_id(clean_subject, subject_id)
 
         with self._connect() as conn:
             existing = conn.execute(
@@ -805,7 +807,7 @@ class StudyRepository:
                     (
                         start_ts,
                         end_ts,
-                        subject.strip() or "Core Learning",
+                        clean_subject,
                         int(target_minutes),
                         actual_min,
                         float(focus_score),
@@ -815,7 +817,7 @@ class StudyRepository:
                         t_mode,
                         pomodoro_phase,
                         int(pomodoro_cycle),
-                        subject_id,
+                        resolved_subject_id,
                         topic_text.strip(),
                         task_id,
                         float(paused_total_sec),
@@ -950,6 +952,23 @@ class StudyRepository:
     # ==========================================================
     # SUBJECTS CRUD
     # ==========================================================
+    def sync_subject_id(self, subject_name: str, subject_id: Optional[int] = None) -> Optional[int]:
+        """Ensures subject_id matches subject_name (resolving by name if missing or mismatched)."""
+        clean = (subject_name or "").strip().lower()
+        with self._connect() as conn:
+            if subject_id is not None:
+                row = conn.execute("SELECT id, name FROM study_subjects WHERE id = ?", (int(subject_id),)).fetchone()
+                if row and ((not clean) or (row["name"] or "").strip().lower() == clean):
+                    return int(row["id"])
+            if clean:
+                row = conn.execute(
+                    "SELECT id FROM study_subjects WHERE LOWER(TRIM(name)) = ? LIMIT 1",
+                    (clean,),
+                ).fetchone()
+                if row:
+                    return int(row["id"])
+        return None
+
     def list_subjects(self, include_archived: bool = False) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             if include_archived:
@@ -961,22 +980,21 @@ class StudyRepository:
             ).fetchall()
 
         subjects = [dict(r) for r in rows]
+        name_to_id = {(s.get("name") or "").strip().lower(): int(s["id"]) for s in subjects}
         by_id: Dict[int, float] = {}
-        by_name: Dict[str, float] = {}
         for sr in sess_rows:
             mins = float(sr["mins"] or 0.0)
-            if sr["subject_id"] is not None:
+            key = (sr["subject"] or "").strip().lower()
+            if key in name_to_id:
+                sid = name_to_id[key]
+                by_id[sid] = by_id.get(sid, 0.0) + mins
+            elif sr["subject_id"] is not None:
                 sid = int(sr["subject_id"])
                 by_id[sid] = by_id.get(sid, 0.0) + mins
-            else:
-                key = (sr["subject"] or "").strip().lower()
-                if key:
-                    by_name[key] = by_name.get(key, 0.0) + mins
 
         for s in subjects:
             sid = int(s["id"])
-            key = (s.get("name") or "").strip().lower()
-            s["total_minutes"] = round(by_id.get(sid, 0.0) + by_name.get(key, 0.0), 1)
+            s["total_minutes"] = round(by_id.get(sid, 0.0), 1)
         return subjects
 
     def list_topics_with_stats(self) -> List[Dict[str, Any]]:

@@ -419,9 +419,16 @@ export function initTimersController({ onSessionCommitted } = {}) {
         subjectInput.addEventListener('change', () => {
             const subj = subjectInput.value.trim() || 'Core Learning';
             const targetTab = activeTab;
-            if (state[targetTab]) state[targetTab].subject = subj;
+            const clearedCtx = { subject_id: null, topic_text: '', task_id: null };
+            slotContexts[targetTab] = clearedCtx;
+            if (state[targetTab]) {
+                state[targetTab].subject = subj;
+                state[targetTab].subject_id = null;
+                state[targetTab].topic_text = '';
+                state[targetTab].task_id = null;
+            }
             const url = targetTab === 'countdown' ? '/api/study/timers/countdown/control' : '/api/study/timers/stopwatch/control';
-            apiRequest(url, { method: 'POST', json: { action: 'update_context', subject: subj } })
+            apiRequest(url, { method: 'POST', json: { action: 'update_context', subject: subj, ...clearedCtx } })
                 .then((res) => { if (res && res.timers) applyServerTimers(res.timers); })
                 .catch(() => {});
         });
@@ -438,34 +445,45 @@ export function initTimersController({ onSessionCommitted } = {}) {
 
     async function setTimerContext(ctx = {}) {
         const targetTab = activeTab;
+        const otherTab = targetTab === 'countdown' ? 'stopwatch' : 'countdown';
         const cleanSubj = (ctx.subject && String(ctx.subject).trim()) || (subjectInput && subjectInput.value.trim()) || 'Core Learning';
         const nextCtx = {
             subject_id: ctx.subject_id ?? null,
             topic_text: ctx.topic_text || '',
             task_id: ctx.task_id ?? null,
         };
-        slotContexts[targetTab] = nextCtx;
-        if (state[targetTab]) {
-            state[targetTab].subject = cleanSubj;
-            state[targetTab].subject_id = nextCtx.subject_id;
-            state[targetTab].topic_text = nextCtx.topic_text;
-            state[targetTab].task_id = nextCtx.task_id;
+        const tabsToSync = [targetTab];
+        if (state[otherTab] && state[otherTab].status === 'idle') {
+            tabsToSync.push(otherTab);
         }
+        tabsToSync.forEach((tName) => {
+            slotContexts[tName] = { ...nextCtx };
+            if (state[tName]) {
+                state[tName].subject = cleanSubj;
+                state[tName].subject_id = nextCtx.subject_id;
+                state[tName].topic_text = nextCtx.topic_text;
+                state[tName].task_id = nextCtx.task_id;
+            }
+        });
         if (subjectInput && ctx.subject) subjectInput.value = cleanSubj;
         render();
-        const url = targetTab === 'countdown' ? '/api/study/timers/countdown/control' : '/api/study/timers/stopwatch/control';
         try {
-            const res = await apiRequest(url, {
-                method: 'POST',
-                json: {
-                    action: 'update_context',
-                    subject: cleanSubj,
-                    subject_id: nextCtx.subject_id,
-                    topic_text: nextCtx.topic_text,
-                    task_id: nextCtx.task_id,
-                },
-            });
-            if (res && res.timers) applyServerTimers(res.timers);
+            let latestTimers = null;
+            for (const tName of tabsToSync) {
+                const url = tName === 'countdown' ? '/api/study/timers/countdown/control' : '/api/study/timers/stopwatch/control';
+                const res = await apiRequest(url, {
+                    method: 'POST',
+                    json: {
+                        action: 'update_context',
+                        subject: cleanSubj,
+                        subject_id: nextCtx.subject_id,
+                        topic_text: nextCtx.topic_text,
+                        task_id: nextCtx.task_id,
+                    },
+                });
+                if (res && res.timers) latestTimers = res.timers;
+            }
+            if (latestTimers) applyServerTimers(latestTimers);
             showToast(`Focus linked: ${cleanSubj}${nextCtx.topic_text ? ' • ' + nextCtx.topic_text : ''}`);
         } catch (err) {
             showToast(err.message);

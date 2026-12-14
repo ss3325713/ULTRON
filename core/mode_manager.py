@@ -503,14 +503,20 @@ class ModeManager:
                 elif act == "skip_phase":
                     self._advance_countdown_phase_locked(completed_auto=False)
                 elif act == "update_context":
+                    prev_subj = (cd.get("subject") or "").strip().lower()
                     if subject is not _UNSET:
                         cd["subject"] = (subject or "").strip() or "Core Learning"
                     if subject_id is not _UNSET:
                         cd["subject_id"] = subject_id
                     if topic_text is not _UNSET:
                         cd["topic_text"] = (topic_text or "").strip()
+                    elif subject is not _UNSET and cd["subject"].strip().lower() != prev_subj:
+                        cd["topic_text"] = ""
                     if task_id is not _UNSET:
                         cd["task_id"] = task_id
+                    elif subject is not _UNSET and cd["subject"].strip().lower() != prev_subj:
+                        cd["task_id"] = None
+                    cd["subject_id"] = self.study_repo.sync_subject_id(cd.get("subject", ""), cd.get("subject_id"))
                 else:
                     return {"success": False, "message": f"Unsupported countdown action: {action}"}
 
@@ -637,14 +643,20 @@ class ModeManager:
                         "label": (lbl or f"Lap {idx}")[:40],
                     })
                 elif act == "update_context":
+                    prev_subj = (sw.get("subject") or "").strip().lower()
                     if subject is not _UNSET:
                         sw["subject"] = (subject or "").strip() or "Core Learning"
                     if subject_id is not _UNSET:
                         sw["subject_id"] = subject_id
                     if topic_text is not _UNSET:
                         sw["topic_text"] = (topic_text or "").strip()
+                    elif subject is not _UNSET and sw["subject"].strip().lower() != prev_subj:
+                        sw["topic_text"] = ""
                     if task_id is not _UNSET:
                         sw["task_id"] = task_id
+                    elif subject is not _UNSET and sw["subject"].strip().lower() != prev_subj:
+                        sw["task_id"] = None
+                    sw["subject_id"] = self.study_repo.sync_subject_id(sw.get("subject", ""), sw.get("subject_id"))
                 else:
                     return {"success": False, "message": f"Unsupported stopwatch action: {action}"}
 
