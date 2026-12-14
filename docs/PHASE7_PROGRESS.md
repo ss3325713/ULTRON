@@ -4,7 +4,7 @@ Updated: 2026-12-14
 
 ## Current phase
 
-**Phase 7.5 — Assessment and Examination Centre: completed.**
+**Phase 7.6 — Shared Knowledge Library: completed.**
 
 ## Completed
 
@@ -41,6 +41,12 @@ Updated: 2026-12-14
   - Added `study/assessments.py` (`AssessmentService`) for AI-generated & manual assessments (`quiz`, `practice`, `timed_test`, `mock_exam`), deterministic MCQ exact grading, transparent `graded_ai`/`uncertain` short/descriptive evaluation, mistake tracking, targeted mistake reattempt generation, and automatic `academic_evidence` emission without single-miss weak labels.
   - Added authenticated `study/assessments_router.py` (`/api/study/assessments`) and wired into `server.py`.
   - Added **Assessments** tab (`#desk-pane-assessments`) and `static/js/study/assessments.js` in Study Space with timed runner, instant graded breakdown, and mistake bank.
+- **Phase 7.6 — Shared Knowledge Library:**
+  - Bumped `STUDY_SCHEMA_VERSION = 7` with additive `knowledge_documents` and `knowledge_chunks` tables (SQLite + PostgreSQL DDL compatible; large file bytes stored outside PostgreSQL rows in `data/knowledge_library/`).
+  - Added `study/knowledge.py` (`KnowledgeLibraryService`) for magic-byte/UTF-8 validated PDF/TXT/MD/CSV/JSON uploads, page-aware `pypdf` extraction, heading/chunk splitting, shared lexical retrieval with `[Title, p. N]` page citations, and clean deletion of DB chunks + stored files.
+  - Wired shared Knowledge Library retrieval into both `core/brain.py` (Main ULTRON) and `study/mentor.py` (Study Mentor).
+  - Added authenticated `study/knowledge_router.py` (`/api/knowledge`) and wired into `server.py`.
+  - Added **Library** tab (`#desk-pane-library`) and `static/js/study/knowledge.js` in Study Space with upload, quick note, page-citation search, preview, rename/move, download, and delete.
 
 ## Test status
 
@@ -54,6 +60,7 @@ Updated: 2026-12-14
 - Existing Phase 6 live app/browser regression command stalled during local app/browser startup and was stopped; it is **unverified**, not passed.
 - Phase 7.4 Academic Hierarchy suite: **7 passed** (Goal CRUD, Node Tree, Evidence, Mastery, Confidence Separation, Persistence, Invalid References).
 - Phase 7.5 Assessment Centre suite (`tests/test_phase7_5_assessments.py`): **4 passed** (Schema & PostgreSQL DDL translation, offline generation/grading/mistakes/evidence, mocked AI generation/grading, authenticated API lifecycle & duplicate submit guard).
+- Phase 7.6 Shared Knowledge Library suite (`tests/test_phase7_6_knowledge_library.py`): **3 passed** (Schema & PostgreSQL DDL translation, security validation, PDF/Markdown extraction, page-citation retrieval, cleanup, authenticated upload/search/download/delete).
 - Phase 7.3 focused suite: **4 passed** — extraction/dedup/review, API authentication, cross-prompt sharing.
 - No production migration or deployment was run. No live browser test was run against local uncommitted UI.
 

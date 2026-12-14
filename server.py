@@ -69,6 +69,8 @@ from study.learning_memory import LearningMemoryService, create_learning_memory_
 from study.academic_router import router as academic_router
 from study.assessments import AssessmentService
 from study.assessments_router import create_assessments_router
+from study.knowledge import KnowledgeLibraryService
+from study.knowledge_router import create_knowledge_router
 
 logger = logging.getLogger("ultron.server")
 
@@ -91,7 +93,9 @@ study_mentor = StudyMentorService(
 conversation_store = ConversationStore(db)
 learning_memory = LearningMemoryService(db)
 assessment_service = AssessmentService(repo=study_repo, brain=brain)
+knowledge_library = KnowledgeLibraryService(repo=study_repo)
 brain.learning_memory = learning_memory
+brain.knowledge_library = knowledge_library
 brain.scheduler.set_dependencies(brain.executor, speaker)
 brain.mode_manager.set_dependencies(speaker=speaker)
 brain.set_vision_detector(vision)
@@ -1139,6 +1143,7 @@ app.include_router(create_conversation_router(require_auth_dep=require_auth, sto
 app.include_router(create_learning_memory_router(require_auth_dep=require_auth, service=learning_memory))
 app.include_router(academic_router)
 app.include_router(create_assessments_router(require_auth_dep=require_auth, service=assessment_service))
+app.include_router(create_knowledge_router(require_auth_dep=require_auth, service=knowledge_library))
 
 
 @app.websocket("/ws")

@@ -641,6 +641,16 @@ class StudyMentorService:
             except Exception:
                 logger.warning("Learning memory retrieval failed; continuing without it", exc_info=True)
 
+        knowledge_context = ""
+        knowledge_lib = getattr(self.brain, "knowledge_library", None)
+        if knowledge_lib:
+            try:
+                kb_block = knowledge_lib.format_context_block(message, limit=3)
+                if kb_block:
+                    knowledge_context = kb_block + "\n\n"
+            except Exception:
+                logger.warning("Knowledge library retrieval failed in Mentor; continuing without it", exc_info=True)
+
         return (
             "You are ULTRON's Study Space Mentor — warm, sharp, structured, and grounded in the student's real workspace.\n\n"
             f"ACTIVE CONTEXT:\n"
@@ -656,6 +666,7 @@ class StudyMentorService:
             f"TOP REVISION PRIORITIES:\n{chr(10).join(rec_lines) if rec_lines else '- Queue is clear.'}\n"
             f"{math_anchor}\n"
             f"{memory_context}"
+            f"{knowledge_context}"
             f"{conversation_context}"
             f"{mode_instructions}\n\n"
             "Append [[TEACHER_VOICE: <1-3 warm spoken sentences without LaTeX syntax>]] at the very end.\n\n"

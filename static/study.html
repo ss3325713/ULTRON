@@ -167,6 +167,7 @@
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="mentor">AI Mentor</button>
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="academic">Goals &amp; Tree</button>
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="assessments">Assessments</button>
+                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="library">Library</button>
                 </div>
             </div>
 
@@ -753,6 +754,61 @@
                         </div>
                     </form>
                     <div id="assessment-result-box" class="hidden" style="margin-top:0.85rem;"></div>
+                </div>
+            </div>
+
+            <!-- 9: Shared Knowledge Library (Phase 7.6) -->
+            <div id="desk-pane-library" class="desk-pane hidden" role="tabpanel" aria-label="Shared Knowledge Library">
+                <div class="desk-two-col">
+                    <div class="desk-subcard">
+                        <div class="desk-subcard-title" style="margin-bottom:0.6rem;">Upload Document (PDF / TXT / MD)</div>
+                        <form id="lib-upload-form" class="academia-form-grid" style="margin-bottom:0.9rem;">
+                            <input id="lib-file-input" type="file" accept=".pdf,.txt,.md,.csv,.json,application/pdf,text/plain,text/markdown" class="academia-field span-full" required>
+                            <input id="lib-title-input" type="text" class="academia-field span-full" placeholder="Title (optional, defaults to filename)" maxlength="140">
+                            <input id="lib-folder-input" type="text" class="academia-field" placeholder="Folder (e.g. Physics)" maxlength="60" value="General">
+                            <input id="lib-tags-input" type="text" class="academia-field" placeholder="Tags (comma-separated)" maxlength="140">
+                            <div class="form-actions-inline span-full">
+                                <button id="lib-upload-btn" type="submit" class="btn-primary-amber btn-mini-primary">Upload &amp; Extract</button>
+                            </div>
+                        </form>
+
+                        <div class="desk-subcard-title" style="margin-bottom:0.5rem;">Quick Knowledge Note</div>
+                        <form id="lib-note-form" class="academia-form-grid">
+                            <input id="lib-note-title" type="text" class="academia-field span-full" placeholder="Note title" maxlength="140" required>
+                            <input id="lib-note-folder" type="text" class="academia-field" placeholder="Folder (e.g. Revision)" maxlength="60" value="Notes">
+                            <input id="lib-note-tags" type="text" class="academia-field" placeholder="Tags (comma-separated)" maxlength="140">
+                            <textarea id="lib-note-content" class="academia-textarea span-full" rows="3" placeholder="Paste or write reference notes for Main ULTRON &amp; Study Mentor retrieval..." required></textarea>
+                            <div class="form-actions-inline span-full">
+                                <button id="lib-note-submit" type="submit" class="btn-primary-amber btn-mini-primary">Save to Library</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="desk-subcard">
+                        <div class="desk-subcard-title" style="margin-bottom:0.5rem;">Search &amp; Page Citations</div>
+                        <form id="lib-search-form" class="academia-form-row" style="margin-bottom:0.75rem;">
+                            <input id="lib-search-input" type="search" class="academia-field" placeholder="Search concepts across PDFs &amp; notes...">
+                            <button id="lib-search-btn" type="submit" class="btn-primary-amber btn-mini-primary">Search</button>
+                        </form>
+                        <div id="lib-search-results" class="mgmt-list" style="margin-bottom:0.85rem;"></div>
+
+                        <div class="card-header" style="margin-bottom:0.45rem;">
+                            <div class="desk-subcard-title">Library Documents</div>
+                            <input id="lib-filter-folder" type="text" class="academia-field" style="max-width:160px;" placeholder="Filter folder...">
+                        </div>
+                        <div id="lib-docs-list" class="mgmt-list"></div>
+                    </div>
+                </div>
+
+                <div id="lib-preview-card" class="desk-subcard hidden" style="margin-top:0.85rem;">
+                    <div class="card-header">
+                        <div>
+                            <div id="lib-preview-title" class="desk-subcard-title">Document Preview</div>
+                            <div id="lib-preview-meta" class="mgmt-item-meta"></div>
+                        </div>
+                        <button id="lib-preview-close" type="button" class="btn-secondary btn-mini">Close</button>
+                    </div>
+                    <div id="lib-preview-chunks" class="mgmt-list" style="margin-top:0.65rem;"></div>
                 </div>
             </div>
         </section>

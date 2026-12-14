@@ -31,7 +31,7 @@ from memory.db_backend import (
     is_postgres_conn,
 )
 
-STUDY_SCHEMA_VERSION = 6
+STUDY_SCHEMA_VERSION = 7
 
 DEFAULT_STUDY_PREFS: Dict[str, Any] = {
     "active_background_id": "builtin_library_lamp",
@@ -540,6 +540,46 @@ class StudyRepository:
                     ON assessment_responses(attempt_id, created_at ASC);
                 CREATE INDEX IF NOT EXISTS idx_assessment_responses_mistakes
                     ON assessment_responses(owner_key, is_correct, evaluation_status, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS knowledge_documents (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    title TEXT NOT NULL,
+                    original_filename TEXT NOT NULL DEFAULT '',
+                    mime_type TEXT NOT NULL DEFAULT 'text/plain',
+                    file_ext TEXT NOT NULL DEFAULT '.txt',
+                    byte_size INTEGER NOT NULL DEFAULT 0,
+                    sha256 TEXT NOT NULL DEFAULT '',
+                    storage_backend TEXT NOT NULL DEFAULT 'local',
+                    storage_key TEXT NOT NULL DEFAULT '',
+                    folder TEXT NOT NULL DEFAULT 'General',
+                    tags_json TEXT NOT NULL DEFAULT '[]',
+                    page_count INTEGER NOT NULL DEFAULT 1,
+                    processing_status TEXT NOT NULL DEFAULT 'pending' CHECK (processing_status IN ('pending', 'processing', 'ready', 'failed')),
+                    error_message TEXT NOT NULL DEFAULT '',
+                    subject_id INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL,
+                    goal_id TEXT REFERENCES academic_goals(id) ON DELETE SET NULL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_knowledge_docs_owner_folder
+                    ON knowledge_documents(owner_key, folder, updated_at DESC);
+
+                CREATE TABLE IF NOT EXISTS knowledge_chunks (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    document_id TEXT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+                    chunk_index INTEGER NOT NULL,
+                    page_number INTEGER NOT NULL DEFAULT 1,
+                    heading TEXT NOT NULL DEFAULT '',
+                    content TEXT NOT NULL,
+                    char_count INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_doc_page
+                    ON knowledge_chunks(document_id, page_number, chunk_index);
                 """
             # 1. Parent catalog tables first (so foreign keys resolve cleanly)
             conn.executescript(ddl_sqlite_to_postgres(ddl_parent) if pg else ddl_parent)
