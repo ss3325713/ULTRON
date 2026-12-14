@@ -627,9 +627,12 @@
                     </div>
 
                     <div class="desk-subcard">
-                        <div class="desk-subcard-title" style="margin-bottom:0.65rem;">Knowledge Tree</div>
+                        <div class="card-header" style="margin-bottom:0.65rem;">
+                            <div class="desk-subcard-title">Knowledge Tree</div>
+                            <span id="academic-active-goal-badge" class="badge-soft badge-amber hidden"></span>
+                        </div>
                         <form id="academic-node-form" class="academia-form-grid" style="margin-bottom:0.75rem;">
-                            <input id="node-title-input" type="text" class="academia-field" placeholder="Add node (e.g. Mechanics, Kinematics)" maxlength="120" required>
+                            <input id="node-title-input" type="text" class="academia-field span-full" placeholder="Add node (e.g. Mechanics, Kinematics)" maxlength="120" required>
                             <select id="node-type-select" class="academia-select" aria-label="Node type">
                                 <option value="exam">Exam</option>
                                 <option value="course">Course</option>

@@ -38,6 +38,7 @@ export function initAcademicController(opts = {}) {
         nodeType: document.getElementById('node-type-select'),
         nodeParent: document.getElementById('node-parent-select'),
         nodeSubmitBtn: document.getElementById('node-submit-btn'),
+        activeGoalBadge: document.getElementById('academic-active-goal-badge'),
         treeView: document.getElementById('academic-tree-view'),
 
         evidenceNodeFilter: document.getElementById('evidence-node-filter'),
@@ -100,6 +101,13 @@ export function initAcademicController(opts = {}) {
         try {
             state.goals = await api('/api/study/academic/goals');
             renderGoalsList();
+            if ((!state.currentGoalId || !state.goals.some(g => String(g.id) === String(state.currentGoalId))) && state.goals.length > 0) {
+                selectGoal(state.goals[0].id);
+            } else if (state.goals.length === 0) {
+                state.currentGoalId = null;
+                if (dom.nodeSubmitBtn) dom.nodeSubmitBtn.disabled = true;
+                if (dom.activeGoalBadge) dom.activeGoalBadge.classList.add('hidden');
+            }
         } catch (e) { console.error('Failed to load goals:', e); }
     }
 
@@ -117,7 +125,7 @@ export function initAcademicController(opts = {}) {
         }
 
         dom.goalsList.innerHTML = goals.map(g => `
-            <div class="mgmt-item${String(state.currentGoalId) === String(g.id) ? ' is-selected' : ''}" data-goal-id="${g.id}">
+            <div class="mgmt-item${String(state.currentGoalId) === String(g.id) ? ' is-selected' : ''}" data-goal-id="${g.id}" style="cursor:pointer;">
                 <div class="mgmt-item-main">
                     <div class="mgmt-item-title-row">
                         <strong>${escapeHtml(g.title)}</strong>
@@ -136,8 +144,14 @@ export function initAcademicController(opts = {}) {
             </div>
         `).join('');
 
-        dom.goalsList.querySelectorAll('.goal-tree-btn').forEach(btn => btn.addEventListener('click', () => selectGoal(btn.dataset.goalId)));
-        dom.goalsList.querySelectorAll('.goal-delete-btn').forEach(btn => btn.addEventListener('click', () => deleteGoal(btn.dataset.goalId)));
+        dom.goalsList.querySelectorAll('.mgmt-item-main').forEach(el => {
+            el.addEventListener('click', () => {
+                const card = el.closest('[data-goal-id]');
+                if (card) selectGoal(card.dataset.goalId);
+            });
+        });
+        dom.goalsList.querySelectorAll('.goal-tree-btn').forEach(btn => btn.addEventListener('click', (ev) => { ev.stopPropagation(); selectGoal(btn.dataset.goalId); }));
+        dom.goalsList.querySelectorAll('.goal-delete-btn').forEach(btn => btn.addEventListener('click', (ev) => { ev.stopPropagation(); deleteGoal(btn.dataset.goalId); }));
     }
 
     async function createGoal(data) {
@@ -173,6 +187,15 @@ export function initAcademicController(opts = {}) {
         state.currentGoalId = goalId;
         state.currentNodeId = null;
         if (dom.nodeSubmitBtn) dom.nodeSubmitBtn.disabled = !goalId;
+        const g = state.goals.find(item => String(item.id) === String(goalId));
+        if (dom.activeGoalBadge) {
+            if (g) {
+                dom.activeGoalBadge.textContent = g.title;
+                dom.activeGoalBadge.classList.remove('hidden');
+            } else {
+                dom.activeGoalBadge.classList.add('hidden');
+            }
+        }
         renderGoalsList();
         loadTree(goalId);
         loadGoalMastery(goalId);
