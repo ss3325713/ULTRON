@@ -64,9 +64,31 @@ document.addEventListener('DOMContentLoaded', async () => {
     let academicCtrl = null;
     let assessmentsCtrl = null;
 
+    function switchNotesSubtab(sub) {
+        const target = sub === 'journal' ? 'journal' : 'cornell';
+        document.querySelectorAll('[data-notes-subtab]').forEach((b) => {
+            b.classList.toggle('active', b.dataset.notesSubtab === target);
+        });
+        const cornellPane = document.getElementById('subpane-cornell');
+        const journalPane = document.getElementById('subpane-journal');
+        if (cornellPane) cornellPane.classList.toggle('hidden', target !== 'cornell');
+        if (journalPane) journalPane.classList.toggle('hidden', target !== 'journal');
+    }
+
+    document.querySelectorAll('[data-notes-subtab]').forEach((btn) => {
+        btn.addEventListener('click', () => switchNotesSubtab(btn.dataset.notesSubtab));
+    });
+
     function switchDeskTab(name) {
-        if (!deskPaneNames.includes(name)) return;
-        activeDeskTab = name;
+        let targetName = name;
+        if (name === 'journal') {
+            targetName = 'notes';
+            switchNotesSubtab('journal');
+        } else if (name === 'notes') {
+            switchNotesSubtab('cornell');
+        }
+        if (!deskPaneNames.includes(targetName)) return;
+        activeDeskTab = targetName;
         try { localStorage.setItem(DESK_TAB_KEY, activeDeskTab); } catch (e) {}
         deskTabBtns.forEach((b) => {
             const on = b.dataset.deskTab === activeDeskTab;

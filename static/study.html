@@ -6,6 +6,9 @@
     <title>ULTRON Study Space</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23110d0a'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Georgia,serif' font-size='38' font-weight='bold' fill='%23d99b43'%3EU%3C/text%3E%3C/svg%3E">
     <link rel="stylesheet" href="/static/vendor/fa/css/all.min.css">
+    <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
+    <script defer src="/static/vendor/katex/katex.min.js"></script>
+    <script defer src="/static/vendor/katex/auto-render.min.js"></script>
     <link rel="stylesheet" href="/static/css/study_space.css">
 </head>
 <body>
@@ -155,15 +158,14 @@
                     <div class="brand-sub">Subjects, Backlog, Time-Blocked Planner, Revision Journal, Cornell Notes &amp; Spaced Flashcards</div>
                 </div>
                 <div class="desk-tabs" role="tablist" aria-label="Study Management Sections">
-                    <button type="button" class="desk-tab active" role="tab" aria-selected="true" data-desk-tab="subjects">Subjects &amp; Topics</button>
-                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="tasks">Tasks &amp; Backlog</button>
+                    <button type="button" class="desk-tab active" role="tab" aria-selected="true" data-desk-tab="subjects">Subjects</button>
+                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="tasks">Tasks</button>
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="planner">Planner</button>
-                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="journal">Revision Journal</button>
-                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="notes">Cornell Notes</button>
+                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="notes">Notes &amp; Journal</button>
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="flashcards">Flashcards <span id="fc-due-badge" class="badge-soft" style="margin-left:0.25rem;">0 due</span></button>
-                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="analytics">Analytics &amp; Goals</button>
+                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="analytics">Analytics</button>
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="mentor">AI Mentor</button>
-                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="academic">Academic Hierarchy</button>
+                    <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="academic">Goals &amp; Tree</button>
                     <button type="button" class="desk-tab" role="tab" aria-selected="false" data-desk-tab="assessments">Assessments</button>
                 </div>
             </div>
@@ -294,79 +296,87 @@
                 </div>
             </div>
 
-            <!-- 4D: Revision Journal & Completed Study Sessions -->
-            <div id="desk-pane-journal" class="desk-pane hidden">
-                <div class="desk-two-col">
-                    <div class="desk-subcard">
-                        <div class="desk-subcard-title">Completed Study Sessions</div>
-                        <div id="recent-sessions-list" class="mgmt-list" style="margin-bottom:0.85rem;"></div>
-
-                        <div class="desk-subcard-title" style="margin-top:0.65rem;">Record Past Study Session</div>
-                        <form id="manual-session-form" class="academia-form-grid">
-                            <input id="man-sess-subj" type="text" class="academia-field" placeholder="Subject label" maxlength="60">
-                            <select id="man-sess-subject-select" class="academia-select" aria-label="Manual session subject"></select>
-                            <input id="man-sess-topic" type="text" class="academia-field" placeholder="Topic covered" maxlength="80">
-                            <input id="man-sess-minutes" type="number" class="academia-field" min="1" max="600" value="30" title="Minutes studied">
-                            <input id="man-sess-notes" type="text" class="academia-field" placeholder="Session note" maxlength="160">
-                            <button type="submit" class="btn-primary-amber btn-mini-primary">Record Session</button>
-                        </form>
-                    </div>
-
-                    <div class="desk-subcard">
-                        <div class="desk-subcard-title">Revision Reflection Journal</div>
-                        <form id="journal-form" class="academia-form-grid" style="margin-bottom:0.75rem;">
-                            <input id="journal-date-input" type="date" class="academia-field">
-                            <select id="journal-subject-select" class="academia-select" aria-label="Journal subject"></select>
-                            <input id="journal-topic-input" type="text" class="academia-field" placeholder="Topic / Concept" maxlength="80">
-                            <select id="journal-session-select" class="academia-select" aria-label="Linked study session"></select>
-                            <select id="journal-note-select" class="academia-select" aria-label="Linked Cornell note"></select>
-                            <select id="journal-confidence-select" class="academia-select" aria-label="Confidence rating">
-                                <option value="1">Confidence 1/5 (Lost)</option>
-                                <option value="2">Confidence 2/5 (Shaky)</option>
-                                <option value="3" selected>Confidence 3/5 (Steady)</option>
-                                <option value="4">Confidence 4/5 (Clear)</option>
-                                <option value="5">Confidence 5/5 (Mastered)</option>
-                            </select>
-                            <textarea id="journal-summary-input" class="academia-textarea span-full" rows="2" placeholder="What was studied &amp; main reflection..." required></textarea>
-                            <input id="journal-takeaways-input" type="text" class="academia-field span-full" placeholder="Concepts clearly understood" maxlength="260">
-                            <input id="journal-gaps-input" type="text" class="academia-field span-full" placeholder="Difficulties &amp; revision still needed" maxlength="260">
-                            <div class="form-actions-inline">
-                                <button id="journal-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Save Journal Entry</button>
-                                <button id="journal-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel</button>
-                            </div>
-                        </form>
-                        <div id="journal-entries-list" class="mgmt-list"></div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 4E: Structured Cornell Notes -->
+            <!-- 4D: Notes & Revision Journal (Merged) -->
             <div id="desk-pane-notes" class="desk-pane hidden">
-                <div class="card-header" style="margin-bottom:0.7rem;">
-                    <div class="form-actions-inline" style="flex:1;">
-                        <input id="notes-search-input" type="search" class="academia-field" style="max-width:300px;" placeholder="Search notes by topic, cues, summary...">
-                        <select id="notes-subject-filter" class="academia-select" aria-label="Filter Cornell notes by subject"></select>
+                <div class="card-header" style="margin-bottom:0.75rem;">
+                    <div class="preset-row" role="tablist" aria-label="Notes and Journal Views">
+                        <button type="button" class="preset-chip active" data-notes-subtab="cornell">Cornell Notes</button>
+                        <button type="button" class="preset-chip" data-notes-subtab="journal">Revision Journal &amp; Sessions</button>
                     </div>
                 </div>
 
-                <form id="cornell-form" class="cornell-editor-box">
-                    <div class="academia-form-row">
-                        <input id="cornell-topic-input" type="text" class="academia-field" placeholder="Lecture / Chapter Topic" maxlength="100" required>
-                        <select id="cornell-subject-select" class="academia-select" aria-label="Note subject"></select>
-                        <select id="cornell-session-select" class="academia-select" aria-label="Note session"></select>
+                <div id="subpane-cornell">
+                    <div class="card-header" style="margin-bottom:0.7rem;">
+                        <div class="form-actions-inline" style="flex:1;">
+                            <input id="notes-search-input" type="search" class="academia-field" style="max-width:300px;" placeholder="Search notes by topic, cues, summary...">
+                            <select id="notes-subject-filter" class="academia-select" aria-label="Filter Cornell notes by subject"></select>
+                        </div>
                     </div>
-                    <div class="cornell-sheet-editor">
-                        <textarea id="cornell-cues-input" class="academia-textarea" rows="5" placeholder="Cues &amp; Recall Questions&#10;• Key formula?&#10;• Why does step 2 hold?"></textarea>
-                        <textarea id="cornell-notes-input" class="academia-textarea" rows="5" placeholder="Main Lecture / Reading Notes&#10;Record definitions, derivations, and worked examples here..."></textarea>
-                    </div>
-                    <textarea id="cornell-summary-input" class="academia-textarea" rows="2" placeholder="Bottom Synthesis Summary (2–3 concise sentences capturing the essence)"></textarea>
-                    <div class="form-actions-inline">
-                        <button id="cornell-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Save Cornell Note</button>
-                        <button id="cornell-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel Edit</button>
-                    </div>
-                </form>
 
-                <div id="cornell-notes-list" class="mgmt-list" style="margin-top:0.9rem;"></div>
+                    <form id="cornell-form" class="cornell-editor-box">
+                        <div class="academia-form-row">
+                            <input id="cornell-topic-input" type="text" class="academia-field" placeholder="Lecture / Chapter Topic" maxlength="100" required>
+                            <select id="cornell-subject-select" class="academia-select" aria-label="Note subject"></select>
+                            <select id="cornell-session-select" class="academia-select" aria-label="Note session"></select>
+                        </div>
+                        <div class="cornell-sheet-editor">
+                            <textarea id="cornell-cues-input" class="academia-textarea" rows="5" placeholder="Cues &amp; Recall Questions&#10;• Key formula?&#10;• Why does step 2 hold?"></textarea>
+                            <textarea id="cornell-notes-input" class="academia-textarea" rows="5" placeholder="Main Lecture / Reading Notes&#10;Record definitions, derivations, and worked examples here..."></textarea>
+                        </div>
+                        <textarea id="cornell-summary-input" class="academia-textarea" rows="2" placeholder="Bottom Synthesis Summary (2–3 concise sentences capturing the essence)"></textarea>
+                        <div class="form-actions-inline">
+                            <button id="cornell-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Save Cornell Note</button>
+                            <button id="cornell-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel Edit</button>
+                        </div>
+                    </form>
+
+                    <div id="cornell-notes-list" class="mgmt-list" style="margin-top:0.9rem;"></div>
+                </div>
+
+                <div id="subpane-journal" class="hidden">
+                    <div class="desk-two-col">
+                        <div class="desk-subcard">
+                            <div class="desk-subcard-title">Completed Study Sessions</div>
+                            <div id="recent-sessions-list" class="mgmt-list" style="margin-bottom:0.85rem;"></div>
+
+                            <div class="desk-subcard-title" style="margin-top:0.65rem;">Record Past Study Session</div>
+                            <form id="manual-session-form" class="academia-form-grid">
+                                <input id="man-sess-subj" type="text" class="academia-field" placeholder="Subject label" maxlength="60">
+                                <select id="man-sess-subject-select" class="academia-select" aria-label="Manual session subject"></select>
+                                <input id="man-sess-topic" type="text" class="academia-field" placeholder="Topic covered" maxlength="80">
+                                <input id="man-sess-minutes" type="number" class="academia-field" min="1" max="600" value="30" title="Minutes studied">
+                                <input id="man-sess-notes" type="text" class="academia-field" placeholder="Session note" maxlength="160">
+                                <button type="submit" class="btn-primary-amber btn-mini-primary">Record Session</button>
+                            </form>
+                        </div>
+
+                        <div class="desk-subcard">
+                            <div class="desk-subcard-title">Revision Reflection Journal</div>
+                            <form id="journal-form" class="academia-form-grid" style="margin-bottom:0.75rem;">
+                                <input id="journal-date-input" type="date" class="academia-field">
+                                <select id="journal-subject-select" class="academia-select" aria-label="Journal subject"></select>
+                                <input id="journal-topic-input" type="text" class="academia-field" placeholder="Topic / Concept" maxlength="80">
+                                <select id="journal-session-select" class="academia-select" aria-label="Linked study session"></select>
+                                <select id="journal-note-select" class="academia-select" aria-label="Linked Cornell note"></select>
+                                <select id="journal-confidence-select" class="academia-select" aria-label="Confidence rating">
+                                    <option value="1">Confidence 1/5 (Lost)</option>
+                                    <option value="2">Confidence 2/5 (Shaky)</option>
+                                    <option value="3" selected>Confidence 3/5 (Steady)</option>
+                                    <option value="4">Confidence 4/5 (Clear)</option>
+                                    <option value="5">Confidence 5/5 (Mastered)</option>
+                                </select>
+                                <textarea id="journal-summary-input" class="academia-textarea span-full" rows="2" placeholder="What was studied &amp; main reflection..." required></textarea>
+                                <input id="journal-takeaways-input" type="text" class="academia-field span-full" placeholder="Concepts clearly understood" maxlength="260">
+                                <input id="journal-gaps-input" type="text" class="academia-field span-full" placeholder="Difficulties &amp; revision still needed" maxlength="260">
+                                <div class="form-actions-inline">
+                                    <button id="journal-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Save Journal Entry</button>
+                                    <button id="journal-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel</button>
+                                </div>
+                            </form>
+                            <div id="journal-entries-list" class="mgmt-list"></div>
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <!-- 4F: Flashcards Review & Deck (FSRS v6 / SM-2 Fallback) -->
@@ -681,8 +691,8 @@
                             <div class="desk-subcard-title">Generate Quiz / Mock Exam</div>
                         </div>
                         <form id="assessment-gen-form" class="academia-form-grid" style="margin-bottom:0.85rem;">
-                            <input id="assess-topic-input" type="text" class="academia-field" placeholder="Topic (e.g. Electrostatics, Python Decorators)" maxlength="120" required>
-                            <input id="assess-title-input" type="text" class="academia-field" placeholder="Custom Title (optional)" maxlength="160">
+                            <input id="assess-topic-input" type="text" class="academia-field span-full" placeholder="Topic (e.g. Electrostatics, Python Decorators)" maxlength="120" required>
+                            <input id="assess-title-input" type="text" class="academia-field span-full" placeholder="Custom Title (optional)" maxlength="160">
                             <select id="assess-type-select" class="academia-select" aria-label="Assessment type">
                                 <option value="quiz">Quick Quiz</option>
                                 <option value="practice">Topic Practice</option>
@@ -701,12 +711,12 @@
                                 <option value="short_answer">Short Answer</option>
                                 <option value="descriptive">Descriptive</option>
                             </select>
-                            <input id="assess-count-input" type="number" class="academia-field academia-num-sm" min="1" max="20" value="5" title="Number of questions">
-                            <input id="assess-time-input" type="number" class="academia-field academia-num-sm" min="1" max="180" placeholder="Min (opt)" title="Time limit in minutes (optional)">
-                            <select id="assess-node-select" class="academia-select" aria-label="Link to academic node">
+                            <input id="assess-count-input" type="number" class="academia-field" min="1" max="20" value="5" title="Number of questions" placeholder="Questions">
+                            <input id="assess-time-input" type="number" class="academia-field" min="1" max="180" placeholder="Time limit (min, optional)" title="Time limit in minutes (optional)">
+                            <select id="assess-node-select" class="academia-select span-full" aria-label="Link to academic node">
                                 <option value="">Link Academic Node (optional)</option>
                             </select>
-                            <div class="form-actions-inline">
+                            <div class="form-actions-inline span-full">
                                 <button id="assess-generate-btn" type="submit" class="btn-primary-amber btn-mini-primary">Generate Assessment</button>
                             </div>
                         </form>

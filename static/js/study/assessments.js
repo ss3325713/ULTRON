@@ -36,6 +36,19 @@ export function initAssessmentsController() {
     const submitBtn = document.getElementById('assessment-submit-btn');
     const resultBox = document.getElementById('assessment-result-box');
 
+    function renderMath(el) {
+        if (!el || typeof window.renderMathInElement !== 'function') return;
+        try {
+            window.renderMathInElement(el, {
+                delimiters: [
+                    { left: '$$', right: '$$', display: true },
+                    { left: '$', right: '$', display: false },
+                ],
+                throwOnError: false,
+            });
+        } catch (e) {}
+    }
+
     function stopTimer() {
         if (countdownTimerId) {
             clearInterval(countdownTimerId);
@@ -105,6 +118,12 @@ export function initAssessmentsController() {
     }
 
     function renderMistakes() {
+        if (reattemptBtn) {
+            reattemptBtn.disabled = mistakes.length === 0;
+            reattemptBtn.title = mistakes.length === 0
+                ? 'Complete an assessment with missed or uncertain answers first'
+                : 'Generate a practice quiz from your missed questions';
+        }
         if (!mistakesListEl) return;
         if (!mistakes.length) {
             mistakesListEl.innerHTML = renderEmptyState(
@@ -129,6 +148,7 @@ export function initAssessmentsController() {
                 </div>
             `;
         }).join('');
+        renderMath(mistakesListEl);
     }
 
     function renderRunner(assessment, attempt) {
@@ -192,6 +212,7 @@ export function initAssessmentsController() {
         }).join('');
 
         runnerCard.classList.remove('hidden');
+        renderMath(questionsWrap);
         runnerCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
@@ -210,7 +231,10 @@ export function initAssessmentsController() {
             }
         }
 
-        if (submitBtn) submitBtn.disabled = true;
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Grading...';
+        }
         try {
             const res = await apiRequest(`/api/study/assessments/attempts/${encodeURIComponent(activeAttempt.id)}/submit`, {
                 method: 'POST',
@@ -257,12 +281,16 @@ export function initAssessmentsController() {
                     </div>
                 `;
                 resultBox.classList.remove('hidden');
+                renderMath(resultBox);
             }
             await refresh();
         } catch (err) {
             showToast(err.message);
         } finally {
-            if (submitBtn) submitBtn.disabled = false;
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'Submit & Grade';
+            }
         }
     }
 
@@ -283,7 +311,10 @@ export function initAssessmentsController() {
 
     genForm?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
-        if (genBtn) genBtn.disabled = true;
+        if (genBtn) {
+            genBtn.disabled = true;
+            genBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Generating...';
+        }
         try {
             const res = await apiRequest('/api/study/assessments/generate', {
                 method: 'POST',
@@ -309,7 +340,10 @@ export function initAssessmentsController() {
         } catch (err) {
             showToast(err.message);
         } finally {
-            if (genBtn) genBtn.disabled = false;
+            if (genBtn) {
+                genBtn.disabled = false;
+                genBtn.textContent = 'Generate Assessment';
+            }
         }
     });
 
