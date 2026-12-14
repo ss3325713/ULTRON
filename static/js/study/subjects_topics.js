@@ -98,6 +98,7 @@ export function initSubjectsTopicsController({ onCatalogChanged, onFocusSelect }
                 (t.subject_id && Number(t.subject_id) === Number(s.id)) ||
                 (!t.subject_id && (t.subject || '').toLowerCase() === (s.name || '').toLowerCase())
             ).length;
+            const studiedMin = Math.round(Number(s.total_minutes || 0));
             return `
                 <div class="mgmt-item-card${isActiveFilter ? ' is-selected' : ''}" data-subj-id="${s.id}">
                     <div class="mgmt-item-main">
@@ -105,7 +106,7 @@ export function initSubjectsTopicsController({ onCatalogChanged, onFocusSelect }
                             <span class="color-swatch-dot" style="background:${escapeHtml(s.color_hex || '#d99b43')}"></span>
                             <strong>${escapeHtml(s.name)}</strong>
                             <span class="badge-soft">${topicCount} topics</span>
-                            <span class="badge-soft">${Number(s.target_weekly_min || 300)}m/wk goal</span>
+                            <span class="badge-soft">${studiedMin} / ${Number(s.target_weekly_min || 300)}m</span>
                         </div>
                     </div>
                     <div class="mgmt-item-actions">

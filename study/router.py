@@ -78,7 +78,7 @@ def create_study_router(
             "preferences": repo.get_prefs(),
             "backgrounds": repo.list_backgrounds(),
             "subjects": repo.list_subjects(),
-            "topics": repo.db.get_study_topics(),
+            "topics": repo.list_topics_with_stats(),
             "tasks": repo.list_tasks(),
             "planner_today": repo.list_plan_blocks(plan_date=today),
             "journal_recent": repo.list_journal_entries(limit=10),
@@ -310,7 +310,7 @@ def create_study_router(
 
     @router.get("/topics")
     async def list_topics():
-        return {"topics": repo.db.get_study_topics()}
+        return {"topics": repo.list_topics_with_stats()}
 
     @router.post("/topics")
     async def upsert_topic(req: TopicUpsertRequest):

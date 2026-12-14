@@ -827,6 +827,15 @@ class StudyRepository:
                         "UPDATE study_tasks SET completed_pomodoros = completed_pomodoros + 1 WHERE id = ?",
                         (task_id,),
                     )
+                clean_topic = (topic_text or "").strip()
+                if clean_topic and actual_min > 0:
+                    conn.execute(
+                        """UPDATE study_topics
+                           SET total_minutes = COALESCE(total_minutes, 0) + ?,
+                               last_studied_at = ?
+                           WHERE LOWER(TRIM(topic)) = LOWER(TRIM(?))""",
+                        (actual_min, end_ts, clean_topic),
+                    )
             except DBIntegrityError:
                 conn.rollback()
                 row = conn.execute(
@@ -947,7 +956,51 @@ class StudyRepository:
                 rows = conn.execute("SELECT * FROM study_subjects ORDER BY sort_order ASC, name ASC").fetchall()
             else:
                 rows = conn.execute("SELECT * FROM study_subjects WHERE archived = 0 ORDER BY sort_order ASC, name ASC").fetchall()
-            return [dict(r) for r in rows]
+            sess_rows = conn.execute(
+                "SELECT subject_id, subject, COALESCE(actual_minutes, 0) AS mins FROM study_sessions"
+            ).fetchall()
+
+        subjects = [dict(r) for r in rows]
+        by_id: Dict[int, float] = {}
+        by_name: Dict[str, float] = {}
+        for sr in sess_rows:
+            mins = float(sr["mins"] or 0.0)
+            if sr["subject_id"] is not None:
+                sid = int(sr["subject_id"])
+                by_id[sid] = by_id.get(sid, 0.0) + mins
+            else:
+                key = (sr["subject"] or "").strip().lower()
+                if key:
+                    by_name[key] = by_name.get(key, 0.0) + mins
+
+        for s in subjects:
+            sid = int(s["id"])
+            key = (s.get("name") or "").strip().lower()
+            s["total_minutes"] = round(by_id.get(sid, 0.0) + by_name.get(key, 0.0), 1)
+        return subjects
+
+    def list_topics_with_stats(self) -> List[Dict[str, Any]]:
+        topics = self.db.get_study_topics()
+        with self._connect() as conn:
+            sess_rows = conn.execute(
+                "SELECT topic_text, subject, COALESCE(actual_minutes, 0) AS mins FROM study_sessions"
+            ).fetchall()
+        by_topic: Dict[str, float] = {}
+        for sr in sess_rows:
+            mins = float(sr["mins"] or 0.0)
+            t_key = (sr["topic_text"] or "").strip().lower()
+            if t_key:
+                by_topic[t_key] = by_topic.get(t_key, 0.0) + mins
+            else:
+                s_key = (sr["subject"] or "").strip().lower()
+                if s_key:
+                    by_topic[s_key] = by_topic.get(s_key, 0.0) + mins
+        for t in topics:
+            key = (t.get("topic") or "").strip().lower()
+            stored = float(t.get("total_minutes") or 0.0)
+            sess_mins = by_topic.get(key, 0.0)
+            t["total_minutes"] = round(max(stored, sess_mins), 1)
+        return topics
 
     def create_subject(self, name: str, color_hex: str = "#d99b43", icon: str = "book", target_weekly_min: int = 300) -> Dict[str, Any]:
         clean = name.strip()
