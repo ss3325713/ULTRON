@@ -472,7 +472,8 @@ async def security_headers_middleware(request: Request, call_next):
 
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
+    is_inline_doc_view = norm_path.startswith("/api/knowledge/documents/") and norm_path.endswith("/view")
+    response.headers["X-Frame-Options"] = "SAMEORIGIN" if is_inline_doc_view else "DENY"
     response.headers["Referrer-Policy"] = "same-origin"
     host_only = _extract_host_only(request.headers.get("host") or "")
     if _is_request_https(request) and host_only not in ("localhost", "127.0.0.1", "::1", "[::1]"):

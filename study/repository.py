@@ -559,6 +559,7 @@ class StudyRepository:
                     error_message TEXT NOT NULL DEFAULT '',
                     subject_id INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL,
                     goal_id TEXT REFERENCES academic_goals(id) ON DELETE SET NULL,
+                    topic_text TEXT NOT NULL DEFAULT '',
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
                 );
@@ -628,6 +629,7 @@ class StudyRepository:
                 conn, "study_sessions", "subject_id", "INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL"
             )
             self._ensure_column(conn, "study_sessions", "topic_text", "TEXT DEFAULT ''")
+            self._ensure_column(conn, "knowledge_documents", "topic_text", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(
                 conn, "study_sessions", "task_id", "INTEGER REFERENCES study_tasks(id) ON DELETE SET NULL"
             )

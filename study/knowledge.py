@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 
 from config import DATA_DIR
 
@@ -188,6 +188,7 @@ class KnowledgeLibraryService:
         tags: Any = None,
         subject_id: Optional[int] = None,
         goal_id: Optional[str] = None,
+        topic_text: str = "",
     ) -> Dict[str, Any]:
         file_ext, mime_type = detect_document_type(raw_bytes, filename)
         doc_id = uuid.uuid4().hex
@@ -198,7 +199,14 @@ class KnowledgeLibraryService:
 
         clean_title = _sanitize_text_label(title or Path(filename).stem, default="Untitled Document", max_len=140)
         clean_orig = _sanitize_text_label(Path(filename).name, default=f"document{file_ext}", max_len=140)
-        clean_folder = _sanitize_text_label(folder, default="General", max_len=60)
+        resolved_folder = (folder or "").strip()
+        if subject_id is not None and (not resolved_folder or resolved_folder.lower() in ("general", "notes")):
+            with self.repo._connect() as conn:
+                sr = conn.execute("SELECT name FROM study_subjects WHERE id = ?", (int(subject_id),)).fetchone()
+                if sr and sr["name"]:
+                    resolved_folder = sr["name"]
+        clean_folder = _sanitize_text_label(resolved_folder, default="General", max_len=60)
+        clean_topic = _sanitize_text_label(topic_text, default="", max_len=90)
         norm_tags = _normalize_tags(tags)
         sha = hashlib.sha256(raw_bytes).hexdigest()
         now = time.time()
@@ -210,12 +218,12 @@ class KnowledgeLibraryService:
                 """INSERT INTO knowledge_documents
                    (id, owner_key, title, original_filename, mime_type, file_ext, byte_size,
                     sha256, storage_backend, storage_key, folder, tags_json, page_count,
-                    processing_status, error_message, subject_id, goal_id, created_at, updated_at)
-                   VALUES (?, 'primary', ?, ?, ?, ?, ?, ?, 'local', ?, ?, ?, 1, 'processing', '', ?, ?, ?, ?)""",
+                    processing_status, error_message, subject_id, goal_id, topic_text, created_at, updated_at)
+                   VALUES (?, 'primary', ?, ?, ?, ?, ?, ?, 'local', ?, ?, ?, 1, 'processing', '', ?, ?, ?, ?, ?)""",
                 (
                     doc_id, clean_title, clean_orig, mime_type, file_ext, len(raw_bytes),
                     sha, storage_key, clean_folder, json.dumps(norm_tags),
-                    subject_id, goal_id, now, now,
+                    subject_id, goal_id, clean_topic, now, now,
                 ),
             )
 
@@ -266,6 +274,7 @@ class KnowledgeLibraryService:
         tags: Any = None,
         subject_id: Optional[int] = None,
         goal_id: Optional[str] = None,
+        topic_text: str = "",
     ) -> Dict[str, Any]:
         clean_content = (content or "").strip()
         if not clean_content:
@@ -279,6 +288,7 @@ class KnowledgeLibraryService:
             tags=tags,
             subject_id=subject_id,
             goal_id=goal_id,
+            topic_text=topic_text,
         )
 
     def list_documents(
@@ -287,6 +297,8 @@ class KnowledgeLibraryService:
         folder: Optional[str] = None,
         tag: Optional[str] = None,
         q: Optional[str] = None,
+        subject_id: Optional[int] = None,
+        topic: Optional[str] = None,
         limit: int = 100,
     ) -> List[Dict[str, Any]]:
         lim = max(1, min(200, int(limit)))
@@ -302,6 +314,11 @@ class KnowledgeLibraryService:
                     (lim,),
                 ).fetchall()
         docs = [self._decode_doc_row(r) for r in rows]
+        if subject_id is not None:
+            docs = [d for d in docs if d.get("subject_id") is not None and int(d["subject_id"]) == int(subject_id)]
+        if topic:
+            tp_low = topic.strip().lower()
+            docs = [d for d in docs if (d.get("topic_text") or "").strip().lower() == tp_low]
         if tag:
             t_low = tag.strip().lower()
             docs = [d for d in docs if any(str(x).lower() == t_low for x in d.get("tags", []))]
@@ -386,6 +403,25 @@ class KnowledgeLibraryService:
         if not fp or not fp.exists():
             return None
         return (fp, doc)
+
+    def get_pdf_page_bytes(self, doc_id: str, page_number: int) -> Optional[bytes]:
+        """Extracts a single PDF page as a standalone 1-page PDF for slide-by-slide viewing."""
+        resolved = self.get_download_path(doc_id)
+        if not resolved:
+            return None
+        fp, doc = resolved
+        if doc.get("file_ext") != ".pdf":
+            return None
+        reader = PdfReader(str(fp))
+        total = len(reader.pages)
+        if total == 0:
+            return None
+        idx = max(0, min(total - 1, int(page_number) - 1))
+        writer = PdfWriter()
+        writer.add_page(reader.pages[idx])
+        buf = io.BytesIO()
+        writer.write(buf)
+        return buf.getvalue()
 
     def retrieve_relevant_chunks(
         self,

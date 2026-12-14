@@ -135,6 +135,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (tasksPlannerCtrl) tasksPlannerCtrl.refreshSelectors();
             if (journalNotesCtrl) journalNotesCtrl.refreshSelectors();
             if (analyticsCtrl) analyticsCtrl.rerenderSubjects();
+            if (knowledgeCtrl) knowledgeCtrl.refreshSelectors();
         },
     });
     tasksPlannerCtrl = initTasksPlannerController({
@@ -162,7 +163,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
     academicCtrl = initAcademicController();
     assessmentsCtrl = initAssessmentsController();
-    knowledgeCtrl = initKnowledgeController();
+    knowledgeCtrl = initKnowledgeController({
+        getSubjects: () => (subjectsCtrl ? subjectsCtrl.getSubjects() : []),
+        getTopics: () => (subjectsCtrl ? subjectsCtrl.getTopics() : []),
+    });
 
     async function refreshDashboard() {
         try {
@@ -173,6 +177,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             ambientCtrl.applySavedState(dash.preferences);
             updateOverviewHUD(dash.overview);
             if (subjectsCtrl) subjectsCtrl.loadData(dash.subjects, dash.topics);
+            if (knowledgeCtrl) knowledgeCtrl.refreshSelectors();
             if (tasksPlannerCtrl) {
                 tasksPlannerCtrl.loadData(dash.tasks, dash.planner_today);
                 await tasksPlannerCtrl.refreshPlanner();

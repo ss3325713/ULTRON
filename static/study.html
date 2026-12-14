@@ -788,8 +788,13 @@
                         <form id="lib-upload-form" class="academia-form-grid" style="margin-bottom:0.9rem;">
                             <input id="lib-file-input" type="file" accept=".pdf,.txt,.md,.csv,.json,application/pdf,text/plain,text/markdown" class="academia-field span-full" required>
                             <input id="lib-title-input" type="text" class="academia-field span-full" placeholder="Title (optional, defaults to filename)" maxlength="140">
-                            <input id="lib-folder-input" type="text" class="academia-field" placeholder="Folder (e.g. Physics)" maxlength="60" value="General">
-                            <input id="lib-tags-input" type="text" class="academia-field" placeholder="Tags (comma-separated)" maxlength="140">
+                            <select id="lib-subject-select" class="academia-select" aria-label="Document subject">
+                                <option value="">All / General Subject</option>
+                            </select>
+                            <select id="lib-topic-select" class="academia-select" aria-label="Document topic">
+                                <option value="">Select Topic (optional)</option>
+                            </select>
+                            <input id="lib-tags-input" type="text" class="academia-field span-full" placeholder="Tags (comma-separated)" maxlength="140">
                             <div class="form-actions-inline span-full">
                                 <button id="lib-upload-btn" type="submit" class="btn-primary-amber btn-mini-primary">Upload &amp; Extract</button>
                             </div>
@@ -798,8 +803,13 @@
                         <div class="desk-subcard-title" style="margin-bottom:0.5rem;">Quick Knowledge Note</div>
                         <form id="lib-note-form" class="academia-form-grid">
                             <input id="lib-note-title" type="text" class="academia-field span-full" placeholder="Note title" maxlength="140" required>
-                            <input id="lib-note-folder" type="text" class="academia-field" placeholder="Folder (e.g. Revision)" maxlength="60" value="Notes">
-                            <input id="lib-note-tags" type="text" class="academia-field" placeholder="Tags (comma-separated)" maxlength="140">
+                            <select id="lib-note-subject" class="academia-select" aria-label="Note subject">
+                                <option value="">All / General Subject</option>
+                            </select>
+                            <select id="lib-note-topic" class="academia-select" aria-label="Note topic">
+                                <option value="">Select Topic (optional)</option>
+                            </select>
+                            <input id="lib-note-tags" type="text" class="academia-field span-full" placeholder="Tags (comma-separated)" maxlength="140">
                             <textarea id="lib-note-content" class="academia-textarea span-full" rows="3" placeholder="Paste or write reference notes for Main ULTRON &amp; Study Mentor retrieval..." required></textarea>
                             <div class="form-actions-inline span-full">
                                 <button id="lib-note-submit" type="submit" class="btn-primary-amber btn-mini-primary">Save to Library</button>
@@ -817,7 +827,14 @@
 
                         <div class="card-header" style="margin-bottom:0.45rem;">
                             <div class="desk-subcard-title">Library Documents</div>
-                            <input id="lib-filter-folder" type="text" class="academia-field" style="max-width:160px;" placeholder="Filter folder...">
+                            <div class="form-actions-inline">
+                                <select id="lib-filter-subject" class="academia-select" aria-label="Filter by subject" style="max-width:155px;">
+                                    <option value="">All Subjects</option>
+                                </select>
+                                <select id="lib-filter-topic" class="academia-select" aria-label="Filter by topic" style="max-width:155px;">
+                                    <option value="">All Topics</option>
+                                </select>
+                            </div>
                         </div>
                         <div id="lib-docs-list" class="mgmt-list"></div>
                     </div>
@@ -829,8 +846,24 @@
                             <div id="lib-preview-title" class="desk-subcard-title">Document Preview</div>
                             <div id="lib-preview-meta" class="mgmt-item-meta"></div>
                         </div>
-                        <button id="lib-preview-close" type="button" class="btn-secondary btn-mini">Close</button>
+                        <div class="form-actions-inline">
+                            <a id="lib-open-tab-link" href="#" target="_blank" rel="noopener" class="pill-btn btn-mini hidden">Open ↗</a>
+                            <button id="lib-preview-close" type="button" class="btn-secondary btn-mini">Close</button>
+                        </div>
                     </div>
+                    <div id="lib-slide-controls" class="card-header hidden" style="margin-top:0.65rem; padding:0.45rem 0.65rem; border-radius:0.6rem; background:rgba(16,12,9,0.75); border:1px solid var(--border-soft);">
+                        <div class="form-actions-inline">
+                            <button id="lib-slide-prev" type="button" class="pill-btn btn-mini">&lsaquo; Prev Slide</button>
+                            <span id="lib-slide-indicator" class="badge-soft badge-amber">Slide 1 / 1</span>
+                            <button id="lib-slide-next" type="button" class="pill-btn btn-mini">Next Slide &rsaquo;</button>
+                        </div>
+                        <div class="form-actions-inline">
+                            <button id="lib-view-slide-btn" type="button" class="preset-chip active" style="padding:0.25rem 0.65rem;">Slide View</button>
+                            <button id="lib-view-full-btn" type="button" class="preset-chip" style="padding:0.25rem 0.65rem;">Full PDF</button>
+                            <button id="lib-view-text-btn" type="button" class="preset-chip" style="padding:0.25rem 0.65rem;">Extracted Text</button>
+                        </div>
+                    </div>
+                    <iframe id="lib-pdf-frame" class="hidden" title="PDF &amp; Slide Preview" style="width:100%; height:520px; margin-top:0.65rem; border:1px solid var(--border-soft); border-radius:0.65rem; background:#14100d;"></iframe>
                     <div id="lib-preview-chunks" class="mgmt-list" style="margin-top:0.65rem;"></div>
                 </div>
             </div>

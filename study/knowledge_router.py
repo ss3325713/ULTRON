@@ -7,7 +7,7 @@ from typing import Any, List, Optional
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from study.knowledge import MAX_DOC_BYTES
@@ -20,6 +20,7 @@ class KnowledgeNoteCreateRequest(BaseModel):
     tags: List[str] = Field(default_factory=list)
     subject_id: Optional[int] = None
     goal_id: Optional[str] = Field(default=None, max_length=64)
+    topic_text: str = Field(default="", max_length=90)
 
 
 class KnowledgeUpdateRequest(BaseModel):
@@ -60,10 +61,14 @@ def create_knowledge_router(*, require_auth_dep: Any, service: Any) -> APIRouter
         folder: Optional[str] = Query(default=None, max_length=60),
         tag: Optional[str] = Query(default=None, max_length=40),
         q: Optional[str] = Query(default=None, max_length=120),
+        subject_id: Optional[int] = Query(default=None),
+        topic: Optional[str] = Query(default=None, max_length=90),
         limit: int = Query(default=100, ge=1, le=200),
     ):
         return {
-            "documents": service.list_documents(folder=folder, tag=tag, q=q, limit=limit)
+            "documents": service.list_documents(
+                folder=folder, tag=tag, q=q, subject_id=subject_id, topic=topic, limit=limit
+            )
         }
 
     @router.post("/documents/upload")
@@ -76,6 +81,7 @@ def create_knowledge_router(*, require_auth_dep: Any, service: Any) -> APIRouter
         subj_raw = request.headers.get("x-subject-id")
         subject_id = int(subj_raw) if subj_raw and subj_raw.isdigit() else None
         goal_id = request.headers.get("x-goal-id") or None
+        topic_text = unquote(request.headers.get("x-topic-text") or "")
 
         if ct == "application/json":
             raw_json = await _read_bounded_bytes(request, int(MAX_DOC_BYTES * 1.4))
@@ -91,6 +97,7 @@ def create_knowledge_router(*, require_auth_dep: Any, service: Any) -> APIRouter
                 tags_raw = body.get("tags") if body.get("tags") is not None else tags_raw
                 subject_id = body.get("subject_id", subject_id)
                 goal_id = body.get("goal_id", goal_id)
+                topic_text = str(body.get("topic_text") or topic_text)
             except Exception as exc:
                 raise HTTPException(status_code=400, detail=f"Invalid JSON document payload: {exc}")
         else:
@@ -106,6 +113,7 @@ def create_knowledge_router(*, require_auth_dep: Any, service: Any) -> APIRouter
                 tags=tags_raw,
                 subject_id=subject_id,
                 goal_id=goal_id,
+                topic_text=topic_text,
             )
             return {"document": doc}
         except ValueError as exc:
@@ -122,6 +130,7 @@ def create_knowledge_router(*, require_auth_dep: Any, service: Any) -> APIRouter
                 tags=req.tags,
                 subject_id=req.subject_id,
                 goal_id=req.goal_id,
+                topic_text=req.topic_text,
             )
             return {"document": doc}
         except ValueError as exc:
@@ -142,6 +151,37 @@ def create_knowledge_router(*, require_auth_dep: Any, service: Any) -> APIRouter
         if not doc:
             raise HTTPException(status_code=404, detail="Document not found.")
         return {"document": doc}
+
+    @router.get("/documents/{doc_id}/view")
+    async def view_document_inline(
+        doc_id: str,
+        page: Optional[int] = Query(default=None, ge=1, le=2000),
+    ):
+        resolved = service.get_download_path(doc_id)
+        if not resolved:
+            raise HTTPException(status_code=404, detail="Stored document file not found.")
+        fp, doc = resolved
+        safe_name = doc.get("original_filename") or f"document{doc.get('file_ext', '.txt')}"
+        if doc.get("file_ext") == ".pdf" and page is not None:
+            page_bytes = await asyncio.to_thread(service.get_pdf_page_bytes, doc_id, page)
+            if not page_bytes:
+                raise HTTPException(status_code=404, detail="PDF page not found.")
+            return Response(
+                content=page_bytes,
+                media_type="application/pdf",
+                headers={
+                    "Content-Disposition": f'inline; filename="slide_{page}_{safe_name}"',
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+        return FileResponse(
+            path=str(fp),
+            media_type=doc.get("mime_type") or "text/plain",
+            headers={
+                "Content-Disposition": f'inline; filename="{safe_name}"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @router.get("/documents/{doc_id}/download")
     async def download_document(doc_id: str):
