@@ -553,113 +553,122 @@
                     </div>
                 </div>
             </div>
-        </section>
 
-        <!-- 7: Academic Hierarchy & Adaptive Learning -->
-        <section id="study-academic-section" class="academia-card" aria-label="Academic Hierarchy & Adaptive Learning">
-            <div class="desk-header">
-                <div>
-                    <h2 class="card-title"><i class="fa-solid fa-sitemap" style="color:var(--amber); margin-right:0.4rem;" aria-hidden="true"></i>Academic Hierarchy</h2>
-                    <div class="brand-sub">Customizable Goal/Exam/Node Tree with Evidence-Based Mastery</div>
-                </div>
-            </div>
-
-            <div class="desk-two-col">
-                <div class="desk-subcard">
-                    <div class="card-header">
-                        <div class="desk-subcard-title">Goals &amp; Exams</div>
-                        <div class="form-actions-inline" style="flex:1;">
-                            <select id="academic-goal-filter" class="academia-select" aria-label="Filter goals status">
-                                <option value="">All Statuses</option>
-                                <option value="active">Active</option>
-                                <option value="completed">Completed</option>
-                                <option value="on_hold">On Hold</option>
-                                <option value="archived">Archived</option>
-                            </select>
-                        </div>
-                    </div>
-                    <form id="academic-goal-form" class="academia-form-grid" style="margin-bottom:0.85rem;">
-                        <input id="goal-title-input" type="text" class="academia-field" placeholder="Goal / Exam title (e.g. JEE Advanced)" maxlength="120" required>
-                        <input id="goal-exam-name-input" type="text" class="academia-field" placeholder="Exam Name (optional)" maxlength="80">
-                        <select id="goal-subject-select" class="academia-select" aria-label="Goal subject"></select>
-                        <input id="goal-exam-date-input" type="date" class="academia-field" title="Exam date (optional)">
-                        <input id="goal-target-date-input" type="date" class="academia-field" title="Target date (optional)">
-                        <select id="goal-priority-select" class="academia-select" aria-label="Goal priority">
-                            <option value="1">Priority 1 (Normal)</option>
-                            <option value="2">Priority 2</option>
-                            <option value="3">Priority 3 (Important)</option>
-                            <option value="4">Priority 4</option>
-                            <option value="5">Priority 5 (Critical)</option>
-                        </select>
-                        <div class="form-actions-inline">
-                            <button id="goal-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Create Goal</button>
-                            <button id="goal-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel</button>
-                        </div>
-                    </form>
-                    <div id="academic-goals-list" class="mgmt-list"></div>
-                </div>
-
-                <div class="desk-subcard">
-                    <div class="desk-subcard-title">Knowledge Tree</div>
-                    <div id="academic-tree-view" class="academic-tree" role="tree" aria-label="Academic knowledge tree">
-                        <div class="tree-empty-state">
-                            <i class="fa-solid fa-seedling" style="font-size:2rem; color:var(--amber); margin-bottom:0.5rem;"></i>
-                            <p style="color:var(--text-muted);">Select a goal to view its knowledge tree</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="desk-two-col" style="margin-top:0.85rem;">
-                <div class="desk-subcard">
-                    <div class="card-header">
-                        <div class="desk-subcard-title">Node Details &amp; Evidence</div>
-                        <select id="evidence-node-filter" class="academia-select" aria-label="Filter evidence by node" style="max-width:300px;" disabled>
-                            <option value="">Select a node from the tree</option>
-                        </select>
-                    </div>
-                    <form id="academic-evidence-form" class="academia-form-grid" style="margin-bottom:0.75rem;">
-                        <input type="hidden" id="evidence-node-id-input">
-                        <select id="evidence-type-select" class="academia-select" aria-label="Evidence type">
-                            <option value="quiz_correct">Quiz Correct (+1.0)</option>
-                            <option value="quiz_incorrect">Quiz Incorrect (-0.3)</option>
-                            <option value="practice_completed">Practice Completed (+0.2)</option>
-                            <option value="session_logged">Session Logged (+0.1)</option>
-                            <option value="flashcard_review">Flashcard Review (+0.15)</option>
-                            <option value="journal_entry">Journal Entry (+0.25)</option>
-                            <option value="mentor_turn">Mentor Turn (+0.1)</option>
-                            <option value="manual">Manual Evidence (+0.2)</option>
-                        </select>
-                        <input id="evidence-confidence-delta-input" type="number" step="0.05" min="-1.0" max="1.0" value="0.0" class="academia-field academia-num-sm" placeholder="Confidence Δ" title="Confidence Delta (-1.0 to 1.0)">
-                        <input id="evidence-date-input" type="date" class="academia-field" title="Demonstrated date" required>
-                        <input id="evidence-notes-input" type="text" class="academia-field" placeholder="Notes / Source ref (optional)" maxlength="200">
-                        <div class="form-actions-inline">
-                            <button id="evidence-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Add Evidence</button>
-                            <button id="evidence-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel</button>
-                        </div>
-                    </form>
-                    <div id="evidence-list" class="mgmt-list"></div>
-                    <div id="node-mastery-summary" class="mastery-summary hidden" style="margin-top:0.75rem; padding:0.75rem; border-radius:0.5rem; background:rgba(217,155,67,0.1); border:1px solid var(--border-brass);">
-                        <div class="mastery-header">
-                            <span class="mastery-label">Node Mastery &amp; Confidence</span>
-                            <span id="mastery-value" class="mastery-value">--</span>
-                        </div>
-                        <div class="mastery-bar-wrap">
-                            <div class="mastery-bar-bg">
-                                <div id="mastery-bar-fill" class="mastery-bar-fill" style="width:0%"></div>
+            <!-- 7: Academic Hierarchy & Adaptive Learning -->
+            <div id="desk-pane-academic" class="desk-pane hidden" role="tabpanel" aria-label="Academic Hierarchy &amp; Adaptive Learning">
+                <div class="desk-two-col">
+                    <div class="desk-subcard">
+                        <div class="card-header">
+                            <div class="desk-subcard-title">Goals &amp; Exams</div>
+                            <div class="form-actions-inline" style="flex:1;">
+                                <select id="academic-goal-filter" class="academia-select" aria-label="Filter goals status">
+                                    <option value="">All Statuses</option>
+                                    <option value="active">Active</option>
+                                    <option value="completed">Completed</option>
+                                    <option value="on_hold">On Hold</option>
+                                    <option value="archived">Archived</option>
+                                </select>
                             </div>
                         </div>
-                        <div id="mastery-breakdown" class="mastery-breakdown" style="margin-top:0.5rem; font-size:0.75rem; color:var(--text-muted);"></div>
+                        <form id="academic-goal-form" class="academia-form-grid" style="margin-bottom:0.85rem;">
+                            <input id="goal-title-input" type="text" class="academia-field" placeholder="Goal / Exam title (e.g. JEE Advanced)" maxlength="120" required>
+                            <input id="goal-exam-name-input" type="text" class="academia-field" placeholder="Exam Name (optional)" maxlength="80">
+                            <select id="goal-subject-select" class="academia-select" aria-label="Goal subject"></select>
+                            <input id="goal-exam-date-input" type="date" class="academia-field" title="Exam date (optional)">
+                            <input id="goal-target-date-input" type="date" class="academia-field" title="Target date (optional)">
+                            <select id="goal-priority-select" class="academia-select" aria-label="Goal priority">
+                                <option value="1">Priority 1 (Normal)</option>
+                                <option value="2">Priority 2</option>
+                                <option value="3">Priority 3 (Important)</option>
+                                <option value="4">Priority 4</option>
+                                <option value="5">Priority 5 (Critical)</option>
+                            </select>
+                            <div class="form-actions-inline">
+                                <button id="goal-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Create Goal</button>
+                                <button id="goal-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel</button>
+                            </div>
+                        </form>
+                        <div id="academic-goals-list" class="mgmt-list"></div>
+                    </div>
+
+                    <div class="desk-subcard">
+                        <div class="desk-subcard-title" style="margin-bottom:0.65rem;">Knowledge Tree</div>
+                        <form id="academic-node-form" class="academia-form-grid" style="margin-bottom:0.75rem;">
+                            <input id="node-title-input" type="text" class="academia-field" placeholder="Add node (e.g. Mechanics, Kinematics)" maxlength="120" required>
+                            <select id="node-type-select" class="academia-select" aria-label="Node type">
+                                <option value="subject">Subject</option>
+                                <option value="unit">Unit</option>
+                                <option value="chapter">Chapter</option>
+                                <option value="topic" selected>Topic</option>
+                                <option value="concept">Concept</option>
+                            </select>
+                            <select id="node-parent-select" class="academia-select" aria-label="Parent node">
+                                <option value="">Root Level</option>
+                            </select>
+                            <div class="form-actions-inline">
+                                <button id="node-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary" disabled>Add Node</button>
+                            </div>
+                        </form>
+                        <div id="academic-tree-view" class="academic-tree" role="tree" aria-label="Academic knowledge tree">
+                            <div class="tree-empty-state">
+                                <i class="fa-solid fa-seedling" style="font-size:2rem; color:var(--amber); margin-bottom:0.5rem;"></i>
+                                <p style="color:var(--text-muted);">Select a goal to view its knowledge tree</p>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
-                <div class="desk-subcard">
-                    <div class="card-header">
-                        <div class="desk-subcard-title">
-                            <i class="fa-solid fa-chart-pie" style="color:var(--amber); margin-right:0.35rem;" aria-hidden="true"></i>Goal Mastery Overview
+                <div class="desk-two-col" style="margin-top:0.85rem;">
+                    <div class="desk-subcard">
+                        <div class="card-header">
+                            <div class="desk-subcard-title">Node Details &amp; Evidence</div>
+                            <select id="evidence-node-filter" class="academia-select" aria-label="Filter evidence by node" style="max-width:300px;" disabled>
+                                <option value="">Select a node from the tree</option>
+                            </select>
+                        </div>
+                        <form id="academic-evidence-form" class="academia-form-grid" style="margin-bottom:0.75rem;">
+                            <input type="hidden" id="evidence-node-id-input">
+                            <select id="evidence-type-select" class="academia-select" aria-label="Evidence type">
+                                <option value="quiz_correct">Quiz Correct (+1.0)</option>
+                                <option value="quiz_incorrect">Quiz Incorrect (-0.3)</option>
+                                <option value="practice_completed">Practice Completed (+0.2)</option>
+                                <option value="session_logged">Session Logged (+0.1)</option>
+                                <option value="flashcard_review">Flashcard Review (+0.15)</option>
+                                <option value="journal_entry">Journal Entry (+0.25)</option>
+                                <option value="mentor_turn">Mentor Turn (+0.1)</option>
+                                <option value="manual">Manual Evidence (+0.2)</option>
+                            </select>
+                            <input id="evidence-confidence-delta-input" type="number" step="0.05" min="-1.0" max="1.0" value="0.0" class="academia-field academia-num-sm" placeholder="Confidence Δ" title="Confidence Delta (-1.0 to 1.0)">
+                            <input id="evidence-date-input" type="date" class="academia-field" title="Demonstrated date" required>
+                            <input id="evidence-notes-input" type="text" class="academia-field" placeholder="Notes / Source ref (optional)" maxlength="200">
+                            <div class="form-actions-inline">
+                                <button id="evidence-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Add Evidence</button>
+                                <button id="evidence-cancel-btn" type="button" class="btn-secondary btn-mini hidden">Cancel</button>
+                            </div>
+                        </form>
+                        <div id="evidence-list" class="mgmt-list"></div>
+                        <div id="node-mastery-summary" class="mastery-summary hidden" style="margin-top:0.75rem; padding:0.75rem; border-radius:0.5rem; background:rgba(217,155,67,0.1); border:1px solid var(--border-brass);">
+                            <div class="mastery-header">
+                                <span class="mastery-label">Node Mastery &amp; Confidence</span>
+                                <span id="mastery-value" class="mastery-value">--</span>
+                            </div>
+                            <div class="mastery-bar-wrap">
+                                <div class="mastery-bar-bg">
+                                    <div id="mastery-bar-fill" class="mastery-bar-fill" style="width:0%"></div>
+                                </div>
+                            </div>
+                            <div id="mastery-breakdown" class="mastery-breakdown" style="margin-top:0.5rem; font-size:0.75rem; color:var(--text-muted);"></div>
                         </div>
                     </div>
-                    <div id="goal-mastery-list" class="mgmt-list"></div>
+
+                    <div class="desk-subcard">
+                        <div class="card-header">
+                            <div class="desk-subcard-title">
+                                <i class="fa-solid fa-chart-pie" style="color:var(--amber); margin-right:0.35rem;" aria-hidden="true"></i>Goal Mastery Overview
+                            </div>
+                        </div>
+                        <div id="goal-mastery-list" class="mgmt-list"></div>
+                    </div>
                 </div>
             </div>
         </section>

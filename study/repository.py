@@ -1814,7 +1814,7 @@ class StudyRepository:
             else:
                 roots.append(node)
         goal = self.get_academic_goal(goal_id)
-        return {"goal": goal, "tree": roots}
+        return {"goal": goal, "tree": roots, "nodes": nodes}
 
     # Academic Evidence - adaptive evidence tracking separate from confidence
     def add_academic_evidence(

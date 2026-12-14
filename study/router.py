@@ -110,7 +110,7 @@ def create_study_router(
                 task_id=req.task_id,
                 commit_id=req.commit_id,
             )
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.post("/timers/countdown/control")
@@ -121,7 +121,7 @@ def create_study_router(
                 kwargs[field] = getattr(req, field)
         try:
             res = mode_manager.control_study_countdown(req.action, **kwargs)
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not res.get("success"):
             raise HTTPException(status_code=400, detail=res.get("message", "Invalid countdown control action"))
@@ -137,7 +137,7 @@ def create_study_router(
                 task_id=req.task_id,
                 commit_id=req.commit_id,
             )
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.post("/timers/stopwatch/control")
@@ -148,7 +148,7 @@ def create_study_router(
                 kwargs[field] = getattr(req, field)
         try:
             res = mode_manager.control_study_stopwatch(req.action, **kwargs)
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not res.get("success"):
             raise HTTPException(status_code=400, detail=res.get("message", "Invalid stopwatch control action"))
@@ -163,7 +163,7 @@ def create_study_router(
                 notes=req.notes,
                 reset_after=req.reset_after,
             )
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     # ==========================================================
@@ -286,7 +286,7 @@ def create_study_router(
                 target_weekly_min=req.target_weekly_min,
             )
             return {"subject": subj}
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/subjects/{subject_id}")
@@ -294,7 +294,7 @@ def create_study_router(
         updates = req.model_dump(exclude_unset=True)
         try:
             subj = repo.update_subject(subject_id, updates)
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not subj:
             raise HTTPException(status_code=404, detail="Subject not found.")
@@ -330,7 +330,7 @@ def create_study_router(
                 add_minutes=req.add_minutes,
             )
             return {"topics": topics}
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.delete("/topics")
@@ -367,7 +367,7 @@ def create_study_router(
                 completed=True,
             )
             return res
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     # ==========================================================
@@ -394,7 +394,7 @@ def create_study_router(
                 scheduled_date=req.scheduled_date,
             )
             return {"task": task}
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/tasks/{task_id}")
@@ -404,7 +404,7 @@ def create_study_router(
             raise HTTPException(status_code=400, detail="Invalid task status.")
         try:
             task = repo.update_task(task_id, updates)
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not task:
             raise HTTPException(status_code=404, detail="Task not found.")
@@ -444,7 +444,7 @@ def create_study_router(
                 task_id=req.task_id,
             )
             return {"block": block}
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/planner/{block_id}")
@@ -452,7 +452,7 @@ def create_study_router(
         updates = req.model_dump(exclude_unset=True)
         try:
             blk = repo.update_plan_block(block_id, updates)
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not blk:
             raise HTTPException(status_code=404, detail="Plan block not found.")
@@ -487,7 +487,7 @@ def create_study_router(
                 entry_date=req.entry_date,
             )
             return {"entry": entry}
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/journal/{entry_id}")
@@ -495,7 +495,7 @@ def create_study_router(
         updates = req.model_dump(exclude_unset=True)
         try:
             entry = repo.update_journal_entry(entry_id, updates)
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not entry:
             raise HTTPException(status_code=404, detail="Journal entry not found.")
@@ -614,7 +614,7 @@ def create_study_router(
                 session_id=req.session_id,
             )
             return {"note_id": note["id"], "note": note}
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
 
     @router.patch("/notes/{note_id}")
@@ -622,7 +622,7 @@ def create_study_router(
         updates = req.model_dump(exclude_unset=True)
         try:
             note = repo.update_cornell_note(note_id, updates)
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             raise HTTPException(status_code=400, detail=str(e))
         if not note:
             raise HTTPException(status_code=404, detail="Cornell note not found.")
@@ -729,7 +729,7 @@ def create_study_router(
             return result
         except KeyError as e:
             raise HTTPException(status_code=404, detail=str(e))
-        except (ValueError, DBIntegrityError) as e:
+        except (ValueError, *DBIntegrityError) as e:
             if generation_claimed:
                 try:
                     conversation_store.update_assistant(

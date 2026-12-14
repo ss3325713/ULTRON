@@ -393,6 +393,19 @@ export function initTimersController({ onSessionCommitted } = {}) {
             selectedPreset = chip.dataset.preset || 'pomodoro_25_5';
             presetChips.forEach((c) => c.classList.toggle('active', c.dataset.preset === selectedPreset));
             if (customPanel) customPanel.classList.toggle('hidden', selectedPreset !== 'custom');
+            if (state.countdown.status === 'idle') {
+                const mins = selectedPreset === 'deep_50_10'
+                    ? 50
+                    : selectedPreset === 'custom'
+                        ? Math.max(1, parseInt((cfgWork && cfgWork.value) || '25', 10))
+                        : 25;
+                state.countdown.preset_key = selectedPreset;
+                state.countdown.phase = selectedPreset === 'custom' ? 'custom' : 'work';
+                state.countdown.duration_sec = mins * 60;
+                state.countdown.remaining_sec = mins * 60;
+                state.countdown.elapsed_sec = 0;
+                render();
+            }
         });
     });
 
