@@ -31,7 +31,7 @@ from memory.db_backend import (
     is_postgres_conn,
 )
 
-STUDY_SCHEMA_VERSION = 7
+STUDY_SCHEMA_VERSION = 8
 
 DEFAULT_STUDY_PREFS: Dict[str, Any] = {
     "active_background_id": "builtin_library_lamp",
@@ -580,6 +580,41 @@ class StudyRepository:
 
                 CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_doc_page
                     ON knowledge_chunks(document_id, page_number, chunk_index);
+
+                CREATE TABLE IF NOT EXISTS planner_proposals (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    plan_date TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    rationale TEXT NOT NULL DEFAULT '',
+                    diff_json TEXT NOT NULL DEFAULT '[]',
+                    undo_snapshot_json TEXT NOT NULL DEFAULT '[]',
+                    status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'applied', 'undone', 'dismissed')),
+                    created_at REAL NOT NULL,
+                    applied_at REAL,
+                    undone_at REAL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_planner_proposals_owner_date
+                    ON planner_proposals(owner_key, plan_date, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS study_reminders (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    title TEXT NOT NULL,
+                    message TEXT NOT NULL DEFAULT '',
+                    remind_at TEXT NOT NULL,
+                    remind_epoch REAL NOT NULL,
+                    repeat_rule TEXT NOT NULL DEFAULT 'none' CHECK (repeat_rule IN ('none', 'daily', 'weekdays')),
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'triggered', 'dismissed')),
+                    last_triggered_at REAL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_study_reminders_due
+                    ON study_reminders(owner_key, enabled, status, remind_epoch ASC);
                 """
             # 1. Parent catalog tables first (so foreign keys resolve cleanly)
             conn.executescript(ddl_sqlite_to_postgres(ddl_parent) if pg else ddl_parent)

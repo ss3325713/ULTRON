@@ -293,6 +293,29 @@
                             <i class="fa-solid fa-hourglass-end" style="color:var(--amber); margin-right:0.35rem;" aria-hidden="true"></i>Overdue &amp; Upcoming Deadlines (7 Days)
                         </div>
                         <div id="planner-deadlines-list" class="deadlines-strip"></div>
+
+                        <div class="card-header" style="margin-top:1rem; margin-bottom:0.5rem;">
+                            <div class="desk-subcard-title">
+                                <i class="fa-solid fa-wand-magic-sparkles" style="color:var(--amber); margin-right:0.35rem;" aria-hidden="true"></i>Smart Schedule Proposals
+                            </div>
+                            <button id="planner-propose-btn" type="button" class="pill-btn btn-mini">Propose Schedule</button>
+                        </div>
+                        <div id="planner-proposals-list" class="mgmt-list" style="margin-bottom:1rem;"></div>
+
+                        <div class="desk-subcard-title" style="margin-bottom:0.5rem;">
+                            <i class="fa-solid fa-bell" style="color:var(--amber); margin-right:0.35rem;" aria-hidden="true"></i>Study Reminders
+                        </div>
+                        <form id="reminder-form" class="academia-form-grid" style="margin-bottom:0.65rem;">
+                            <input id="reminder-title-input" type="text" class="academia-field span-full" placeholder="Reminder title (e.g. Evening Physics Revision)" maxlength="120" required>
+                            <input id="reminder-datetime-input" type="datetime-local" class="academia-field" required>
+                            <select id="reminder-repeat-select" class="academia-select" aria-label="Repeat rule">
+                                <option value="none">Once</option>
+                                <option value="daily">Daily</option>
+                                <option value="weekdays">Weekdays</option>
+                            </select>
+                            <button id="reminder-submit-btn" type="submit" class="btn-primary-amber btn-mini-primary">Add Reminder</button>
+                        </form>
+                        <div id="reminders-list" class="mgmt-list"></div>
                     </div>
                 </div>
             </div>

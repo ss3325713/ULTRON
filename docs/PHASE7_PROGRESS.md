@@ -4,7 +4,7 @@ Updated: 2026-12-14
 
 ## Current phase
 
-**Phase 7.6 — Shared Knowledge Library: completed.**
+**Phase 7.7 — Intelligent Planner and Automation: completed.**
 
 ## Completed
 
@@ -47,6 +47,11 @@ Updated: 2026-12-14
   - Wired shared Knowledge Library retrieval into both `core/brain.py` (Main ULTRON) and `study/mentor.py` (Study Mentor).
   - Added authenticated `study/knowledge_router.py` (`/api/knowledge`) and wired into `server.py`.
   - Added **Library** tab (`#desk-pane-library`) and `static/js/study/knowledge.js` in Study Space with upload, quick note, page-citation search, preview, rename/move, download, and delete.
+- **Phase 7.7 — Intelligent Planner and Automation:**
+  - Bumped `STUDY_SCHEMA_VERSION = 8` with additive `planner_proposals` and `study_reminders` tables (SQLite + PostgreSQL DDL compatible).
+  - Added `study/planner_ai.py` (`IntelligentPlannerService`) for non-overlapping schedule diff proposals (preserving existing tasks/blocks), apply + undo snapshots, and durable user-controlled reminders (`none`/`daily`/`weekdays`). Note: cloud reminders fire in-app while active/polled; closed-app push notifications require a separate external cron/push decision.
+  - Added authenticated `study/planner_router.py` (`/api/study/automation`) and wired into `server.py`.
+  - Added Smart Schedule Proposals (Propose/Apply/Undo/Dismiss) and Study Reminders UI to Planner tab (`static/study.html`, `static/js/study/tasks_planner.js`).
 
 ## Test status
 
@@ -61,6 +66,7 @@ Updated: 2026-12-14
 - Phase 7.4 Academic Hierarchy suite: **7 passed** (Goal CRUD, Node Tree, Evidence, Mastery, Confidence Separation, Persistence, Invalid References).
 - Phase 7.5 Assessment Centre suite (`tests/test_phase7_5_assessments.py`): **4 passed** (Schema & PostgreSQL DDL translation, offline generation/grading/mistakes/evidence, mocked AI generation/grading, authenticated API lifecycle & duplicate submit guard).
 - Phase 7.6 Shared Knowledge Library suite (`tests/test_phase7_6_knowledge_library.py`): **3 passed** (Schema & PostgreSQL DDL translation, security validation, PDF/Markdown extraction, page-citation retrieval, cleanup, authenticated upload/search/download/delete).
+- Phase 7.7 Intelligent Planner & Automation suite (`tests/test_phase7_7_planner_automation.py`): **3 passed** (Schema & PostgreSQL DDL translation, non-overlapping schedule diff/apply/undo, reminder repeat & pause/delete, authenticated API lifecycle).
 - Phase 7.3 focused suite: **4 passed** — extraction/dedup/review, API authentication, cross-prompt sharing.
 - No production migration or deployment was run. No live browser test was run against local uncommitted UI.
 

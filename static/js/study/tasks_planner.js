@@ -55,6 +55,17 @@ export function initTasksPlannerController({ getSubjects, onFocusSelect } = {}) 
     const blockSubmitBtn = document.getElementById('plan-submit-btn');
     const blockCancelBtn = document.getElementById('plan-cancel-btn');
 
+    // Phase 7.7: Smart Schedule Proposals & Reminders DOM
+    let proposals = [];
+    let reminders = [];
+    const proposeBtn = document.getElementById('planner-propose-btn');
+    const proposalsListEl = document.getElementById('planner-proposals-list');
+    const reminderForm = document.getElementById('reminder-form');
+    const reminderTitleEl = document.getElementById('reminder-title-input');
+    const reminderDtEl = document.getElementById('reminder-datetime-input');
+    const reminderRepeatEl = document.getElementById('reminder-repeat-select');
+    const remindersListEl = document.getElementById('reminders-list');
+
     if (blockDateEl && !blockDateEl.value) blockDateEl.value = anchorDate;
 
     function subjName(sid) {
@@ -570,6 +581,166 @@ export function initTasksPlannerController({ getSubjects, onFocusSelect } = {}) 
         });
     }
 
+    // ==================== Phase 7.7: Proposals & Reminders ====================
+    function renderProposals() {
+        if (!proposalsListEl) return;
+        const visible = proposals.filter((p) => p.status !== 'dismissed').slice(0, 5);
+        if (!visible.length) {
+            proposalsListEl.innerHTML = '<div class="mgmt-item-meta">Click "Propose Schedule" to generate non-overlapping study blocks for your tasks &amp; due reviews.</div>';
+            return;
+        }
+        proposalsListEl.innerHTML = visible.map((p) => {
+            const diffHtml = (p.diff || []).map((d) =>
+                `<div class="mgmt-item-meta">+ ${escapeHtml(d.start_hhmm)} (${d.duration_min}m): <strong>${escapeHtml(d.title)}</strong> — ${escapeHtml(d.reason || '')}</div>`
+            ).join('');
+            const actionsHtml = p.status === 'proposed'
+                ? `<button type="button" class="pill-btn btn-mini" data-prop-act="apply" data-id="${escapeHtml(p.id)}">Apply Diff</button>
+                   <button type="button" class="pill-btn btn-mini" data-prop-act="dismiss" data-id="${escapeHtml(p.id)}">Dismiss</button>`
+                : (p.status === 'applied'
+                    ? `<button type="button" class="pill-btn btn-mini" data-prop-act="undo" data-id="${escapeHtml(p.id)}">Undo</button>`
+                    : `<span class="badge-soft">${escapeHtml(p.status)}</span>`);
+            return `
+                <div class="mgmt-item-card">
+                    <div class="mgmt-item-main">
+                        <div class="mgmt-item-title-row">
+                            <strong>${escapeHtml(p.title)}</strong>
+                            <span class="badge-soft badge-amber">${escapeHtml(p.status)}</span>
+                        </div>
+                        <div class="mgmt-item-meta">${escapeHtml(p.rationale)}</div>
+                        ${diffHtml}
+                    </div>
+                    <div class="mgmt-item-actions">${actionsHtml}</div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function renderReminders() {
+        if (!remindersListEl) return;
+        if (!reminders.length) {
+            remindersListEl.innerHTML = '<div class="mgmt-item-meta">No reminders scheduled.</div>';
+            return;
+        }
+        remindersListEl.innerHTML = reminders.map((r) => `
+            <div class="mgmt-item-card">
+                <div class="mgmt-item-main">
+                    <div class="mgmt-item-title-row">
+                        <strong>${escapeHtml(r.title)}</strong>
+                        <span class="badge-soft ${r.enabled ? 'badge-sage' : ''}">${r.enabled ? escapeHtml(r.status) : 'paused'}</span>
+                        ${r.repeat_rule && r.repeat_rule !== 'none' ? `<span class="badge-soft">${escapeHtml(r.repeat_rule)}</span>` : ''}
+                    </div>
+                    <div class="mgmt-item-meta">${escapeHtml(r.remind_at)}</div>
+                </div>
+                <div class="mgmt-item-actions">
+                    <button type="button" class="pill-btn btn-mini" data-rem-act="toggle" data-id="${escapeHtml(r.id)}">${r.enabled ? 'Pause' : 'Enable'}</button>
+                    <button type="button" class="pill-btn btn-mini btn-danger-soft" data-rem-act="del" data-id="${escapeHtml(r.id)}" title="Delete Reminder">
+                        <i class="fa-solid fa-trash" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    async function refreshAutomation() {
+        try {
+            const [pRes, rRes] = await Promise.all([
+                apiRequest('/api/study/automation/proposals'),
+                apiRequest('/api/study/automation/reminders'),
+            ]);
+            proposals = pRes.proposals || [];
+            reminders = rRes.reminders || [];
+            renderProposals();
+            renderReminders();
+        } catch (err) {}
+    }
+
+    async function checkDueReminders() {
+        try {
+            const res = await apiRequest('/api/study/automation/reminders/check', { method: 'POST' });
+            const due = res.due || [];
+            if (due.length) {
+                due.forEach((d) => showToast(`Reminder: ${d.title}`));
+                await refreshAutomation();
+            }
+        } catch (e) {}
+    }
+
+    proposeBtn?.addEventListener('click', async () => {
+        proposeBtn.disabled = true;
+        try {
+            const targetDate = (blockDateEl && blockDateEl.value) || anchorDate || todayYmd();
+            await apiRequest('/api/study/automation/proposals/generate', {
+                method: 'POST',
+                json: { plan_date: targetDate, available_minutes: 150, start_hhmm: '09:00' },
+            });
+            showToast('Schedule proposal ready.');
+            await refreshAutomation();
+        } catch (err) {
+            showToast(err.message);
+        } finally {
+            proposeBtn.disabled = false;
+        }
+    });
+
+    proposalsListEl?.addEventListener('click', async (ev) => {
+        const btn = ev.target.closest('button[data-prop-act]');
+        if (!btn) return;
+        const act = btn.dataset.propAct;
+        const id = btn.dataset.id;
+        try {
+            await apiRequest(`/api/study/automation/proposals/${encodeURIComponent(id)}/${act}`, { method: 'POST' });
+            showToast(act === 'apply' ? 'Proposed blocks added to planner.' : (act === 'undo' ? 'Proposed blocks undone.' : 'Proposal dismissed.'));
+            await refreshAutomation();
+            await refreshPlannerRange();
+        } catch (err) {
+            showToast(err.message);
+        }
+    });
+
+    reminderForm?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        try {
+            await apiRequest('/api/study/automation/reminders', {
+                method: 'POST',
+                json: {
+                    title: reminderTitleEl.value.trim(),
+                    remind_at: reminderDtEl.value,
+                    repeat_rule: reminderRepeatEl?.value || 'none',
+                },
+            });
+            reminderForm.reset();
+            showToast('Reminder scheduled.');
+            await refreshAutomation();
+        } catch (err) {
+            showToast(err.message);
+        }
+    });
+
+    remindersListEl?.addEventListener('click', async (ev) => {
+        const btn = ev.target.closest('button[data-rem-act]');
+        if (!btn) return;
+        const act = btn.dataset.remAct;
+        const id = btn.dataset.id;
+        const item = reminders.find((r) => String(r.id) === String(id));
+        try {
+            if (act === 'toggle' && item) {
+                await apiRequest(`/api/study/automation/reminders/${encodeURIComponent(id)}`, {
+                    method: 'PATCH',
+                    json: { enabled: !item.enabled },
+                });
+            } else if (act === 'del') {
+                await apiRequest(`/api/study/automation/reminders/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            }
+            await refreshAutomation();
+        } catch (err) {
+            showToast(err.message);
+        }
+    });
+
+    refreshAutomation();
+    checkDueReminders();
+    setInterval(checkDueReminders, 60000);
+
     return {
         loadData(taskList, initialBlocks) {
             tasks = Array.isArray(taskList) ? taskList : [];
@@ -580,5 +751,6 @@ export function initTasksPlannerController({ getSubjects, onFocusSelect } = {}) 
         },
         refreshSelectors: syncSelectors,
         refreshPlanner: refreshPlannerRange,
+        refreshAutomation,
     };
 }
