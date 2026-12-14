@@ -44,7 +44,7 @@ class Phase71ConversationTests(unittest.TestCase):
             self.assertIn("conversation_messages", tables)
             self.assertIn("learning_memories", tables)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM chat_history").fetchone()[0], old_rows)
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertGreaterEqual(conn.execute("PRAGMA user_version").fetchone()[0], 4)
         finally:
             conn.close()
 

@@ -938,21 +938,24 @@ class UltronBrain:
         ]
         learner_ctx = self.learner.get_learner_context_for_prompt()
         memory_ctx = ""
-        if self.learning_memory:
+        learning_memory = getattr(self, "learning_memory", None)
+        if learning_memory:
             try:
-                memory_ctx = self.learning_memory.prompt_context(user_message)
+                memory_ctx = learning_memory.prompt_context(user_message)
             except Exception:
                 logger.warning("Learning memory retrieval failed; continuing without it", exc_info=True)
         knowledge_ctx = ""
-        if self.knowledge_library:
+        knowledge_library = getattr(self, "knowledge_library", None)
+        if knowledge_library:
             try:
-                knowledge_ctx = self.knowledge_library.format_context_block(user_message, limit=3)
+                knowledge_ctx = knowledge_library.format_context_block(user_message, limit=3)
             except Exception:
                 logger.warning("Knowledge library retrieval failed; continuing without it", exc_info=True)
         unified_ctx = ""
-        if self.unified_dashboard:
+        unified_dashboard = getattr(self, "unified_dashboard", None)
+        if unified_dashboard:
             try:
-                unified_ctx = self.unified_dashboard.format_ai_context_block(max_chars=1000)
+                unified_ctx = unified_dashboard.format_ai_context_block(max_chars=1000)
             except Exception:
                 logger.warning("Unified dashboard context failed; continuing without it", exc_info=True)
         mode_state = self.mode_manager.get_state()
