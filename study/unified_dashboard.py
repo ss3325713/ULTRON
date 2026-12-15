@@ -39,6 +39,7 @@ class UnifiedDashboardService:
         knowledge_library: Any = None,
         planner_automation: Any = None,
         calendar_service: Any = None,
+        youtube_service: Any = None,
     ) -> None:
         self.repo = repo
         self.gamification = gamification
@@ -47,6 +48,7 @@ class UnifiedDashboardService:
         self.knowledge_library = knowledge_library
         self.planner_automation = planner_automation
         self.calendar_service = calendar_service
+        self.youtube_service = youtube_service
 
     def get_unified_summary(self) -> Dict[str, Any]:
         today = local_day_key()
@@ -199,7 +201,39 @@ class UnifiedDashboardService:
                 "pending_review_count": pending_memories_count,
             },
             "calendar": self._get_calendar_block(today),
+            "youtube": self._get_youtube_block(),
         }
+
+    def _get_youtube_block(self) -> Dict[str, Any]:
+        if self.youtube_service is None:
+            return {"video_count": 0, "total_watched_min": 0.0, "avg_coverage_pct": 0.0, "recent_videos": []}
+        try:
+            videos = self.youtube_service.list_videos() or []
+            total_sec = sum(int(v.get("watched_sec") or 0) for v in videos)
+            avg_cov = round(sum(float(v.get("coverage_pct") or 0.0) for v in videos) / len(videos), 1) if videos else 0.0
+            recent = [
+                {
+                    "id": v.get("id"),
+                    "video_id": v.get("video_id"),
+                    "title": v.get("title"),
+                    "url": v.get("url"),
+                    "watched_sec": int(v.get("watched_sec") or 0),
+                    "coverage_pct": float(v.get("coverage_pct") or 0.0),
+                    "last_position_sec": int(v.get("last_position_sec") or 0),
+                    "completion_status": v.get("completion_status") or "not_started",
+                    "topic_label": (v.get("subtopic_text") or (v.get("hierarchy_labels") or {}).get("topic_title") or (v.get("hierarchy_labels") or {}).get("subject_name") or ""),
+                }
+                for v in videos[:5]
+            ]
+            return {
+                "video_count": len(videos),
+                "total_watched_min": round(total_sec / 60.0, 1),
+                "avg_coverage_pct": avg_cov,
+                "recent_videos": recent,
+            }
+        except Exception:
+            logger.warning("Failed to load YouTube summary", exc_info=True)
+            return {"video_count": 0, "total_watched_min": 0.0, "avg_coverage_pct": 0.0, "recent_videos": []}
 
     def _get_calendar_block(self, today: str) -> Dict[str, Any]:
         if self.calendar_service is None:
@@ -264,6 +298,12 @@ class UnifiedDashboardService:
         if cal.get("today_events"):
             ev_parts = [f"{e.get('title', '')} ({str(e.get('start_iso', ''))[11:16]})" for e in cal["today_events"][:3]]
             lines.append("- Calendar Today: " + "; ".join(ev_parts))
+
+        yt = summary.get("youtube") or {}
+        if yt.get("video_count", 0) > 0:
+            lines.append(
+                f"- YouTube Lectures: {yt['video_count']} saved ({yt['total_watched_min']}m watched, {yt['avg_coverage_pct']}% avg unique coverage)"
+            )
 
         text = "\n".join(lines)
         if len(text) > max_chars:

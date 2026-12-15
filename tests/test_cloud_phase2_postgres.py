@@ -164,8 +164,9 @@ class CloudPhase2PostgresTests(unittest.TestCase):
         from study.gamification import GamificationService
         from study.learning_memory import LearningMemoryService
         from study.mentor import StudyMentorService
-        from study.repository import StudyRepository, local_day_key
+        from study.repository import STUDY_SCHEMA_VERSION, StudyRepository, local_day_key
         from study.study_engine import StudyEngine
+        from study.youtube_service import YouTubeLearningService
 
         with tempfile.TemporaryDirectory(prefix="ultron_pg_unit_") as tmp:
             tmp_path = Path(tmp)
@@ -177,7 +178,7 @@ class CloudPhase2PostgresTests(unittest.TestCase):
                     health = repo.apply_migrations()
                     self.assertTrue(health["ok"])
                     self.assertEqual(health["dialect"], "postgresql")
-                    self.assertEqual(health["user_version"], 4)
+                    self.assertEqual(health["user_version"], STUDY_SCHEMA_VERSION)
 
                     # MemoryDB core methods
                     db.add_chat("user", "Hello Postgres?", "curious", {"src": "test"})
@@ -323,6 +324,34 @@ class CloudPhase2PostgresTests(unittest.TestCase):
                     cmd_res = mentor.try_timer_command("Start Pomodoro", subject="Quantum Mechanics", subject_id=sid)
                     self.assertIsNotNone(cmd_res)
                     self.assertTrue(mm.get_study_timers_state()["countdown"]["status"] == "running")
+
+                    # Verify YouTube Learning Integration against PostgreSQL 16
+                    yt_svc = YouTubeLearningService(
+                        repo=repo,
+                        http_client_factory=lambda: httpx.Client(
+                            transport=httpx.MockTransport(
+                                lambda req: httpx.Response(200, json={"title": "Quantum Mechanics Lecture 1", "author_name": "PG Lab"})
+                                if "oembed" in str(req.url)
+                                else httpx.Response(404)
+                            )
+                        ),
+                    )
+                    yt_added = yt_svc.add_video(url="https://www.youtube.com/watch?v=PgTest12345", subject_id=sid)
+                    yt_vid = yt_added["video"]
+                    yt_prog = yt_svc.update_progress(
+                        yt_vid["id"],
+                        last_position_sec=45,
+                        watched_delta_sec=45,
+                        duration_sec=300,
+                        segments=[[0, 45]],
+                        watch_token="pg-tok-1",
+                    )
+                    self.assertEqual(yt_prog["watched_sec"], 45)
+                    self.assertEqual(yt_prog["unique_watched_sec"], 45)
+                    yt_note = yt_svc.add_note(yt_vid["id"], timestamp_sec=20, content="Wavefunction normalization in PG", client_note_id="pg-n-1")
+                    self.assertEqual(yt_note["subject_id"], sid)
+                    yt_analytics = yt_svc.get_video_analytics(days=7, video_record_id=yt_vid["id"])
+                    self.assertEqual(yt_analytics["total_sessions"], 1)
                 finally:
                     db.close()
 

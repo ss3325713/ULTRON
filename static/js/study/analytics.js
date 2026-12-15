@@ -416,6 +416,32 @@ export function initAnalyticsController({ onGoalUpdated, getSubjects } = {}) {
         renderAchievements(overview);
     }
 
+    async function refreshYouTubeAnalytics(days) {
+        const box = document.getElementById('analytics-youtube-body');
+        if (!box) return;
+        try {
+            const yt = await apiRequest(`/api/study/youtube/analytics?days=${days}`);
+            const actualMin = Math.round((yt.total_actual_watched_sec || 0) / 60 * 10) / 10;
+            const uniqueMin = Math.round((yt.total_unique_watched_sec || 0) / 60 * 10) / 10;
+            const topicRows = (yt.topic_activity || []).slice(0, 5).map((t) =>
+                `<div class="mgmt-item"><div class="mgmt-item-main"><div class="mgmt-item-title">${escapeHtml(t.topic)}</div><div class="mgmt-item-meta">${t.videos_count} lecture(s) · ${Math.round((t.actual_watched_sec || 0) / 60 * 10) / 10}m watched · ${t.avg_coverage_pct}% unique coverage</div></div></div>`
+            ).join('');
+            const repRows = (yt.repeated_sections || []).slice(0, 4).map((r) =>
+                `<div class="mgmt-item"><div class="mgmt-item-main"><div class="mgmt-item-title">Rewatched: ${escapeHtml(r.video_title)} [${escapeHtml(r.label)}]</div><div class="mgmt-item-meta">${r.rewatch_count} sessions</div></div></div>`
+            ).join('');
+            box.innerHTML = `
+                <div class="mgmt-item">
+                    <div class="mgmt-item-main">
+                        <div class="mgmt-item-title">${yt.total_videos || 0} Lectures · ${actualMin}m Real Watch Time · ${uniqueMin}m Unique Video Watched (${yt.avg_coverage_pct || 0}% avg coverage)</div>
+                        <div class="mgmt-item-meta">Sessions: ${yt.total_sessions || 0} · Completed: ${yt.completed_videos || 0} · Seeks: ${yt.total_seeks || 0} · Pauses: ${yt.total_pauses || 0}</div>
+                    </div>
+                </div>
+                ${topicRows || '<div class="mgmt-empty">Add &amp; watch lectures to view topic-level video analytics.</div>'}
+                ${repRows}
+            `;
+        } catch (e) {}
+    }
+
     async function refresh(days = activeDays) {
         const cleanDays = [7, 14, 30].includes(Number(days)) ? Number(days) : 30;
         activeDays = cleanDays;
@@ -423,6 +449,7 @@ export function initAnalyticsController({ onGoalUpdated, getSubjects } = {}) {
         try {
             const data = await apiRequest(`/api/study/analytics?days=${cleanDays}`);
             await applyOverview(data);
+            refreshYouTubeAnalytics(cleanDays);
             return data;
         } catch (err) {
             showToast(err.message || 'Unable to load analytics.');

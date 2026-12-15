@@ -31,7 +31,7 @@ from memory.db_backend import (
     is_postgres_conn,
 )
 
-STUDY_SCHEMA_VERSION = 9
+STUDY_SCHEMA_VERSION = 10
 
 DEFAULT_STUDY_PREFS: Dict[str, Any] = {
     "active_background_id": "builtin_library_lamp",
@@ -47,6 +47,7 @@ DEFAULT_STUDY_PREFS: Dict[str, Any] = {
     "daily_goal_min": 120,
     "ambient_sound": "none",
     "ambient_volume": 0.35,
+    "yt_player_layout": "right",
 }
 
 BUILTIN_BACKGROUNDS: List[Dict[str, Any]] = [
@@ -719,6 +720,30 @@ class StudyRepository:
 
                 CREATE INDEX IF NOT EXISTS idx_youtube_video_notes_vid
                     ON youtube_video_notes(video_record_id, timestamp_sec ASC, created_at ASC);
+
+                CREATE TABLE IF NOT EXISTS youtube_watch_sessions (
+                    id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL DEFAULT 'primary',
+                    video_record_id TEXT NOT NULL REFERENCES youtube_videos(id) ON DELETE CASCADE,
+                    subject_id INTEGER REFERENCES study_subjects(id) ON DELETE SET NULL,
+                    topic_node_id TEXT,
+                    started_at REAL NOT NULL,
+                    ended_at REAL NOT NULL,
+                    actual_watched_sec INTEGER NOT NULL DEFAULT 0,
+                    unique_covered_sec INTEGER NOT NULL DEFAULT 0,
+                    playback_rate REAL NOT NULL DEFAULT 1.0,
+                    device_id TEXT NOT NULL DEFAULT '',
+                    watch_token TEXT NOT NULL UNIQUE,
+                    segments_json TEXT NOT NULL DEFAULT '[]',
+                    seek_count INTEGER NOT NULL DEFAULT 0,
+                    pause_count INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_yt_watch_sessions_vid
+                    ON youtube_watch_sessions(owner_key, video_record_id, ended_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_yt_watch_sessions_topic
+                    ON youtube_watch_sessions(owner_key, topic_node_id, ended_at DESC);
                 """
             # 1. Parent catalog tables first (so foreign keys resolve cleanly)
             conn.executescript(ddl_sqlite_to_postgres(ddl_parent) if pg else ddl_parent)
@@ -755,6 +780,23 @@ class StudyRepository:
             self._ensure_column(conn, "youtube_videos", "availability_status", "TEXT NOT NULL DEFAULT 'available'")
             self._ensure_column(conn, "youtube_videos", "knowledge_doc_id", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "youtube_videos", "last_watch_token", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "youtube_videos", "goal_id", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "youtube_videos", "exam_node_id", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "youtube_videos", "course_node_id", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "youtube_videos", "classification_source", "TEXT NOT NULL DEFAULT 'auto'")
+            self._ensure_column(conn, "youtube_videos", "classification_reason", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "youtube_videos", "classification_history_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column(conn, "youtube_videos", "concepts_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column(conn, "youtube_videos", "chapter_notes_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column(conn, "youtube_videos", "watched_segments_json", "TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column(conn, "youtube_videos", "unique_watched_sec", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "youtube_videos", "coverage_pct", "REAL NOT NULL DEFAULT 0.0")
+            self._ensure_column(conn, "youtube_videos", "resume_updated_at", "REAL NOT NULL DEFAULT 0.0")
+            self._ensure_column(conn, "youtube_video_notes", "title", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "youtube_video_notes", "subject_id", "INTEGER")
+            self._ensure_column(conn, "youtube_video_notes", "goal_id", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "youtube_video_notes", "cornell_note_id", "INTEGER")
+            self._ensure_column(conn, "youtube_video_notes", "client_note_id", "TEXT NOT NULL DEFAULT ''")
 
             # 3. Child tables referencing study_sessions / cornell_notes
             ddl_child = """

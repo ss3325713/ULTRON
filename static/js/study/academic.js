@@ -283,6 +283,36 @@ export function initAcademicController(opts = {}) {
         renderTreeView();
         loadEvidence(nodeId);
         loadNodeMastery(nodeId);
+        loadNodeVideos(nodeId);
+    }
+
+    async function loadNodeVideos(nodeId) {
+        const box = document.getElementById('academic-linked-videos-list');
+        if (!box) return;
+        try {
+            const res = await api(`/api/study/youtube?topic_node_id=${encodeURIComponent(nodeId)}`);
+            const vids = res.videos || [];
+            if (!vids.length) {
+                box.innerHTML = '<div class="mgmt-empty">No YouTube lectures linked to this node yet.</div>';
+                return;
+            }
+            box.innerHTML = vids.map((v) => `
+                <div class="mgmt-item">
+                    <div class="mgmt-item-main">
+                        <div class="mgmt-item-title">${escapeHtml(v.title)}</div>
+                        <div class="mgmt-item-meta">${Math.round(v.coverage_pct ?? v.progress_pct ?? 0)}% unique coverage · ${Math.round((v.watched_sec || 0) / 60)}m watched</div>
+                    </div>
+                    <button type="button" class="pill-btn btn-mini" data-acad-open-vid="${escapeHtml(v.id)}">Open Lecture</button>
+                </div>
+            `).join('');
+            box.querySelectorAll('[data-acad-open-vid]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    if (typeof window.__ultronOpenVideo === 'function') {
+                        window.__ultronOpenVideo(btn.dataset.acadOpenVid, null);
+                    }
+                });
+            });
+        } catch (e) {}
     }
 
     function populateNodeSelects() {

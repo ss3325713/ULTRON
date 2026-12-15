@@ -242,13 +242,53 @@ export function initJournalNotesController({ getSubjects, onSessionLogged, onJou
         const sid = noteFilterSubjEl ? noteFilterSubjEl.value : '';
         if (q) params.set('q', q);
         if (sid) params.set('subject_id', sid);
+        const qs = params.toString() ? '?' + params.toString() : '';
         try {
-            const res = await apiRequest(`/api/study/notes${params.toString() ? '?' + params.toString() : ''}`);
+            const [res, ytRes] = await Promise.all([
+                apiRequest(`/api/study/notes${qs}`),
+                apiRequest(`/api/study/youtube/notes${qs}`).catch(() => ({ notes: [] })),
+            ]);
             notes = res.notes || [];
             renderCornellNotes();
+            renderUnifiedYouTubeNotes(ytRes.notes || []);
         } catch (err) {
             showToast(err.message);
         }
+    }
+
+    function renderUnifiedYouTubeNotes(ytNotes) {
+        const listEl = document.getElementById('yt-unified-notes-list');
+        const cntEl = document.getElementById('yt-unified-notes-count');
+        if (cntEl) cntEl.textContent = `${ytNotes.length} note${ytNotes.length === 1 ? '' : 's'}`;
+        if (!listEl) return;
+        if (!ytNotes.length) {
+            listEl.innerHTML = '<div class="mgmt-empty">No YouTube lecture notes captured yet.</div>';
+            return;
+        }
+        listEl.innerHTML = ytNotes.map((n) => {
+            const sec = Math.max(0, Math.floor(Number(n.timestamp_sec || 0)));
+            const mm = Math.floor(sec / 60);
+            const rr = sec % 60;
+            const tsLabel = `${mm}:${String(rr).padStart(2, '0')}`;
+            return `
+                <div class="mgmt-item">
+                    <div class="mgmt-item-main">
+                        <div class="mgmt-item-title">
+                            <button type="button" class="preset-chip" style="padding:0.1rem 0.45rem; margin-right:0.35rem;" data-yt-jump="${escapeHtml(n.video_record_id)}" data-yt-sec="${sec}">[${tsLabel}]</button>
+                            ${escapeHtml(n.content)}
+                        </div>
+                        <div class="mgmt-item-meta">${escapeHtml(n.video_title || 'YouTube Video')}${n.subtopic_text ? ` · ${escapeHtml(n.subtopic_text)}` : ''}</div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+        listEl.querySelectorAll('[data-yt-jump]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                if (typeof window.__ultronOpenVideo === 'function') {
+                    window.__ultronOpenVideo(btn.dataset.ytJump, Number(btn.dataset.ytSec || 0));
+                }
+            });
+        });
     }
 
     if (manualSessionForm) {
@@ -487,5 +527,6 @@ export function initJournalNotesController({ getSubjects, onSessionLogged, onJou
             syncSelectors();
         },
         refreshSelectors: syncSelectors,
+        refresh: fetchNotesFiltered,
     };
 }

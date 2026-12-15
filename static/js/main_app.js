@@ -2269,16 +2269,26 @@ function renderUnifiedHub(data, container) {
             </a>`).join('')
         : `<div style="color:var(--emw-ink-muted); font-size:12px;">No documents uploaded yet.</div>`;
 
+    const yt = data.youtube || {};
+    const ytHtml = (yt.recent_videos || []).length
+        ? yt.recent_videos.map((v) => `
+            <a href="/study?tab=videos&video=${encodeURIComponent(v.id)}" style="display:flex; justify-content:space-between; padding:5px 0; border-bottom:1px solid var(--emw-border); font-size:12px; color:var(--emw-ink); text-decoration:none; gap:8px;">
+                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${_hubEscape(v.title)}</span>
+                <span style="color:var(--emw-accent-bright); font-family:var(--emw-font-mono); flex-shrink:0;">${Math.round(v.coverage_pct || 0)}%</span>
+            </a>`).join('')
+        : `<div style="color:var(--emw-ink-muted); font-size:12px;">No YouTube lectures saved yet.</div>`;
+
     container.innerHTML = `
         <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:14px;">
             <div class="emw-card"><div style="font-size:10px; color:var(--emw-ink-muted); text-transform:uppercase;">Studied Today</div><div style="font-size:16px; font-weight:700;">${Number(st.today_minutes || 0).toFixed(1)}m <span style="font-size:11px; color:var(--emw-ink-muted);">/ ${st.daily_goal_minutes || 120}m</span></div><div style="height:4px; background:var(--emw-bg-canvas); border-radius:99px; margin-top:6px; overflow:hidden;"><div style="height:100%; width:${pct}%; background:var(--emw-accent);"></div></div></div>
             <div class="emw-card"><div style="font-size:10px; color:var(--emw-ink-muted); text-transform:uppercase;">Streak &amp; XP</div><div style="font-size:16px; font-weight:700; color:var(--emw-accent-bright);">${st.streak_days || 0}d · Lv ${st.level || 1}</div><div style="font-size:11px; color:var(--emw-ink-muted);">${st.xp || 0} XP</div></div>
             <div class="emw-card"><div style="font-size:10px; color:var(--emw-ink-muted); text-transform:uppercase;">Plan &amp; Tasks</div><div style="font-size:16px; font-weight:700;">${pl.pending_tasks_count || 0} tasks</div><div style="font-size:11px; color:var(--emw-ink-muted);">${pl.pending_proposals_count || 0} proposals · ${pl.active_reminders_count || 0} reminders</div></div>
-            <div class="emw-card"><div style="font-size:10px; color:var(--emw-ink-muted); text-transform:uppercase;">Assessments</div><div style="font-size:16px; font-weight:700;">${asmt.unresolved_mistakes_count || 0} mistakes</div><div style="font-size:11px; color:var(--emw-ink-muted);">${mem.active_count || 0} memories · ${kb.document_count || 0} docs</div></div>
+            <div class="emw-card"><div style="font-size:10px; color:var(--emw-ink-muted); text-transform:uppercase;">Lectures &amp; KB</div><div style="font-size:16px; font-weight:700;">${yt.video_count || 0} videos</div><div style="font-size:11px; color:var(--emw-ink-muted);">${yt.avg_coverage_pct || 0}% avg cov · ${kb.document_count || 0} docs</div></div>
         </div>
         <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px;">
             <div class="emw-card"><div class="emw-card-header"><span class="emw-card-title">Active Goals</span><a href="/study?tab=academic" class="emw-btn">Manage →</a></div>${goalsHtml}</div>
             <div class="emw-card"><div class="emw-card-header"><span class="emw-card-title">Today's Schedule</span><a href="/study?tab=planner" class="emw-btn">Planner →</a></div>${blocksHtml}${(data.calendar?.today_events?.length) ? `<div style="margin-top:8px; font-size:11px; color:var(--emw-accent-bright);">Calendar: ${data.calendar.today_events.slice(0, 3).map(e => _hubEscape(e.title)).join(' · ')}</div>` : ''}</div>
+            <div class="emw-card"><div class="emw-card-header"><span class="emw-card-title">YouTube Lectures</span><a href="/study?tab=videos" class="emw-btn">Library →</a></div>${ytHtml}</div>
             <div class="emw-card"><div class="emw-card-header"><span class="emw-card-title">Priority Tasks</span><a href="/study?tab=tasks" class="emw-btn">Tasks →</a></div>${tasksHtml}</div>
             <div class="emw-card"><div class="emw-card-header"><span class="emw-card-title">Knowledge Library</span><a href="/study?tab=library" class="emw-btn">Library →</a></div>${docsHtml}</div>
         </div>

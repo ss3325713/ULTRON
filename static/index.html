@@ -400,12 +400,33 @@
     </div>
 </div>
 
+<!-- PERSISTENT CROSS-PAGE YOUTUBE LECTURE MINI PLAYER -->
+<div id="emw-yt-mini-dock" class="emw-yt-mini-dock hidden" role="region" aria-label="Lecture Mini Player">
+    <div class="emw-yt-mini-head">
+        <div style="min-width:0; flex:1;">
+            <div id="emw-yt-mini-title" class="emw-yt-mini-title">Lecture</div>
+            <div id="emw-yt-mini-status" class="emw-yt-mini-status">Ready</div>
+        </div>
+        <div class="emw-yt-mini-actions">
+            <button id="emw-yt-mini-back10" type="button" class="emw-btn" style="padding:3px 7px;">-10s</button>
+            <button id="emw-yt-mini-play" type="button" class="emw-btn emw-btn-primary" style="padding:3px 8px;" aria-label="Play/Pause"><i class="fa-solid fa-play"></i></button>
+            <button id="emw-yt-mini-fwd10" type="button" class="emw-btn" style="padding:3px 7px;">+10s</button>
+            <button id="emw-yt-mini-collapse" type="button" class="emw-btn emw-btn-icon" title="Minimize Player"><i class="fa-solid fa-chevron-down"></i></button>
+            <a id="emw-yt-mini-restore" href="/study?tab=videos" class="emw-btn" style="padding:3px 8px;">Workspace</a>
+            <button id="emw-yt-mini-close" type="button" class="emw-btn emw-btn-icon" title="Close Mini Player"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+    </div>
+    <div id="emw-yt-mini-video" class="emw-yt-mini-video"></div>
+</div>
+
 <audio id="ultron-audio" class="hidden"></audio>
 
 <script src="/static/js/main_app.js"></script>
 <script type="module">
     import { initWorkspaceShell } from '/static/js/workspace_shell.js';
+    import { initMainMiniPlayer } from '/static/js/study/youtube_miniplayer.js';
     initWorkspaceShell({ pageKey: 'main' });
+    initMainMiniPlayer();
 </script>
 </body>
 </html>

@@ -262,6 +262,7 @@ class MemoryDB:
         with self._get_connection() as conn:
             conn.executescript(ddl_sqlite_to_postgres(ddl) if self.is_postgres else ddl)
             ensure_table_column(conn, "flashcards", "fsrs_json", "TEXT DEFAULT ''")
+            ensure_table_column(conn, "flashcards", "source_video_id", "TEXT DEFAULT ''")
             conn.commit()
 
     def add_chat(self, role: str, message: str, emotion: str = "neutral", metadata: Optional[Dict] = None):

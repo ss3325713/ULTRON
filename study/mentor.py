@@ -651,6 +651,17 @@ class StudyMentorService:
             except Exception:
                 logger.warning("Knowledge library retrieval failed in Mentor; continuing without it", exc_info=True)
 
+        youtube_context = ""
+        youtube_svc = getattr(self.brain, "youtube_service", None)
+        if youtube_svc:
+            try:
+                yt_query = f"{ctx.get('topic') or ''} {message}".strip()
+                yt_block = youtube_svc.format_ai_context_block(yt_query, limit=4)
+                if yt_block:
+                    youtube_context = yt_block + "\n\n"
+            except Exception:
+                logger.warning("YouTube lecture retrieval failed in Mentor; continuing without it", exc_info=True)
+
         return (
             "You are ULTRON's Study Space Mentor — warm, sharp, structured, and grounded in the student's real workspace.\n\n"
             f"ACTIVE CONTEXT:\n"
@@ -667,6 +678,7 @@ class StudyMentorService:
             f"{math_anchor}\n"
             f"{memory_context}"
             f"{knowledge_context}"
+            f"{youtube_context}"
             f"{conversation_context}"
             f"{mode_instructions}\n\n"
             "Append [[TEACHER_VOICE: <1-3 warm spoken sentences without LaTeX syntax>]] at the very end.\n\n"
@@ -730,6 +742,16 @@ class StudyMentorService:
                         f"- **[{c.get('topic', 'Card')}] Q:** {c.get('question', '')} — **A:** {c.get('answer', '')}"
                     )
             sections.append("### Due Flashcards\n" + "\n".join(card_lines))
+
+        # YouTube lecture context offline
+        youtube_svc = getattr(self.brain, "youtube_service", None)
+        if youtube_svc:
+            try:
+                yt_block = youtube_svc.format_ai_context_block(f"{ctx.get('topic') or ''} {message}", limit=2)
+                if yt_block:
+                    sections.append("### Saved YouTube Lectures & Notes\n" + yt_block)
+            except Exception:
+                pass
 
         # Ranked recommendations
         top_recs = ctx.get("recommendations", [])[:3]

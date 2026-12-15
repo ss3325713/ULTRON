@@ -102,6 +102,18 @@ async def run_phase9_e2e() -> dict:
         patch.object(srv_mod.unified_dashboard, "repo", tmp_repo),
         patch.object(srv_mod.knowledge_library, "repo", tmp_repo),
         patch.object(srv_mod.youtube_service, "repo", tmp_repo),
+        patch.object(srv_mod.youtube_service, "fetch_video_metadata", lambda vid, url: {
+            "title": "Phase 9 E2E Mock Lecture",
+            "channel_title": "ULTRON Test Channel",
+            "description": "00:00 Intro\n01:00 Core Law",
+            "thumbnail_url": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+            "duration_sec": 300,
+            "embed_allowed": True,
+            "availability_status": "available",
+            "chapters": [{"timestamp_sec": 0, "title": "Intro"}, {"timestamp_sec": 60, "title": "Core Law"}],
+            "transcript_text": "",
+            "transcript_status": "unavailable",
+        }),
     ]
     for p in patches:
         p.start()
@@ -315,6 +327,100 @@ async def run_phase9_e2e() -> dict:
             openExtHiddenInitially: document.getElementById('yt-open-external').classList.contains('hidden'),
         })""")
         assert all(yt_ui.values()), f"YouTube UI elements check failed: {yt_ui}"
+
+        # 4b. Test Add Video, Layout Switching, Zero-Reload Mini Player Across Tabs, Unified Notes, and Main ULTRON Handoff
+        await cdp.eval("""(async () => {
+            const resp = await fetch('/api/study/youtube', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({url: 'https://www.youtube.com/watch?v=Phase9E2eVd'})
+            });
+            const d = await resp.json();
+            if (d.video && window.__ultronOpenVideo) {
+                await window.__ultronOpenVideo(d.video.id);
+            }
+            return d.video;
+        })()""")
+        for _ in range(40):
+            settled = await cdp.eval(
+                "(document.getElementById('yt-player-host') && document.getElementById('yt-player-host').tagName === 'IFRAME') "
+                "|| !document.getElementById('yt-iframe').classList.contains('hidden')"
+            )
+            if settled:
+                break
+            await asyncio.sleep(0.15)
+        await cdp.eval("""(() => {
+            window.__ultronTestHostRef = document.getElementById('yt-player-host');
+            window.__ultronTestStageRef = document.getElementById('yt-player-stage');
+        })()""")
+
+        # Verify layout switcher persists ('below' and 'theatre') without replacing yt-player-host DOM node
+        await cdp.eval("document.querySelector('[data-yt-layout=\"below\"]').click()")
+        await asyncio.sleep(0.2)
+        layout_ok = await cdp.eval("""({
+            isBelow: document.getElementById('yt-workspace-grid').classList.contains('yt-layout-below'),
+            sameHostNode: window.__ultronTestHostRef === document.getElementById('yt-player-host'),
+            sameStageNode: window.__ultronTestStageRef === document.getElementById('yt-player-stage'),
+        })""")
+        assert layout_ok["isBelow"] and layout_ok["sameHostNode"] and layout_ok["sameStageNode"], f"Layout check failed: {layout_ok}"
+
+        # Add unified note in Video tab -> verify it appears in Notes & Journal tab while mini-player docks cleanly without reloading
+        await cdp.eval("""(async () => {
+            document.getElementById('yt-note-ts').value = '42';
+            document.getElementById('yt-note-text').value = 'E2E unified lecture note';
+            document.getElementById('yt-note-form').dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+        })()""")
+        await asyncio.sleep(0.45)
+
+        await cdp.eval("document.querySelector('[data-desk-tab=\"notes\"]').click()")
+        cross_tab = {}
+        for _ in range(30):
+            cross_tab = await cdp.eval("""({
+                stageMini: document.getElementById('yt-player-stage').classList.contains('yt-stage--mini') || !document.getElementById('yt-player-stage').classList.contains('hidden'),
+                sameHostNode: window.__ultronTestHostRef === document.getElementById('yt-player-host'),
+                unifiedNotesHasText: (document.getElementById('yt-unified-notes-list').textContent || '').includes('E2E unified lecture note'),
+            })""")
+            if cross_tab["unifiedNotesHasText"]:
+                break
+            await asyncio.sleep(0.15)
+        assert cross_tab["sameHostNode"], "Switching tabs recreated yt-player-host iframe!"
+        assert cross_tab["unifiedNotesHasText"], f"Unified note missing in Notes tab: {cross_tab}"
+
+        # Restore to workspace via Mini Player button or switch back
+        await cdp.eval("document.querySelector('[data-desk-tab=\"videos\"]').click()")
+        await asyncio.sleep(0.25)
+
+        # Offline sync queue unit check inside browser
+        offline_ok = await cdp.eval("""(async () => {
+            if (!window.__ultronYouTube || !window.__ultronYouTube.syncQueue) return false;
+            const q = window.__ultronYouTube.syncQueue;
+            const vid = window.__ultronYouTube.getState().activeVideoId;
+            if (!vid) return false;
+            await q.enqueue('progress', `/api/study/youtube/${vid}/progress`, 'POST', {
+                last_position_sec: 88, watched_delta_sec: 12, duration_sec: 300,
+                watch_token: 'e2e-offline-tok-1', segments: [[76, 88]], position_updated_at: Date.now()/1000
+            });
+            const res = await q.flushQueue();
+            return res.flushed >= 1 && (await q.pendingCount()) === 0;
+        })()""")
+        assert offline_ok, "Browser offline sync queue flush check failed"
+
+        # 4c. Navigate to Main ULTRON (/) -> verify Persistent Mini Player dock hydrates active lecture state
+        await cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{port}/"})
+        for _ in range(40):
+            if await cdp.eval("document.readyState === 'complete' && !document.getElementById('emw-yt-mini-dock').classList.contains('hidden')"):
+                break
+            await asyncio.sleep(0.15)
+        main_mini_visible = await cdp.eval("!document.getElementById('emw-yt-mini-dock').classList.contains('hidden')")
+        assert main_mini_visible, "Main ULTRON cross-page mini player dock did not restore lecture"
+        # Close mini-player so mobile overflow check tests cleanly back on /study
+        await cdp.eval("document.getElementById('emw-yt-mini-close').click()")
+        await cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{port}/study"})
+        for _ in range(40):
+            if await cdp.eval("document.readyState === 'complete' && !!document.getElementById('emw-study-page-title')"):
+                break
+            await asyncio.sleep(0.15)
 
         # 5. Mobile 390x844 overflow check
         await cdp.call("Emulation.setDeviceMetricsOverride", {

@@ -141,9 +141,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (activeDeskTab === 'planner' && calendarCtrl) {
             calendarCtrl.refresh();
         }
-        if (activeDeskTab === 'videos' && youtubeCtrl) {
-            youtubeCtrl.refresh();
-            youtubeCtrl.refreshSelectors();
+        if (activeDeskTab === 'notes' && journalNotesCtrl && journalNotesCtrl.refresh) {
+            journalNotesCtrl.refresh();
+        }
+        if (activeDeskTab === 'analytics' && analyticsCtrl) {
+            analyticsCtrl.refresh();
+        }
+        if (youtubeCtrl) {
+            youtubeCtrl.onTabChanged(activeDeskTab);
+            if (activeDeskTab === 'videos') {
+                youtubeCtrl.refresh();
+                youtubeCtrl.refreshSelectors();
+            }
         }
     }
     deskTabBtns.forEach((btn) => btn.addEventListener('click', () => switchDeskTab(btn.dataset.deskTab)));
@@ -219,11 +228,23 @@ document.addEventListener('DOMContentLoaded', async () => {
         onQuizGenerated: () => {
             if (assessmentsCtrl) assessmentsCtrl.refresh();
         },
+        onFlashcardsGenerated: () => {
+            if (flashcardsCtrl) flashcardsCtrl.refreshFlashcards();
+        },
         onLibraryChanged: () => {
             if (knowledgeCtrl) knowledgeCtrl.refresh();
             if (academicCtrl) academicCtrl.refresh();
         },
+        onNotesChanged: () => {
+            if (journalNotesCtrl && journalNotesCtrl.refresh) journalNotesCtrl.refresh();
+        },
+        switchDeskTab,
     });
+    youtubeCtrl.onTabChanged(activeDeskTab);
+    window.__ultronOpenVideo = (id, ts = null) => {
+        switchDeskTab('videos');
+        if (youtubeCtrl && youtubeCtrl.openVideo) youtubeCtrl.openVideo(id, ts);
+    };
 
     async function refreshDashboard() {
         try {
@@ -232,6 +253,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             timerCtrl.applyServerTimers(dash.timers);
             bgCtrl.loadData(dash.backgrounds, dash.preferences);
             ambientCtrl.applySavedState(dash.preferences);
+            if (youtubeCtrl && youtubeCtrl.applyPrefs) youtubeCtrl.applyPrefs(dash.preferences);
             updateOverviewHUD(dash.overview);
             if (subjectsCtrl) subjectsCtrl.loadData(dash.subjects, dash.topics);
             if (knowledgeCtrl) knowledgeCtrl.refreshSelectors();
@@ -302,6 +324,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                     calendarCtrl.refresh();
                 } else if (msg.surface === 'youtube' && youtubeCtrl) {
                     youtubeCtrl.refresh();
+                    if (journalNotesCtrl && journalNotesCtrl.refresh) journalNotesCtrl.refresh();
+                    if (analyticsCtrl && activeDeskTab === 'analytics') analyticsCtrl.refresh();
+                } else if (msg.type === 'flashcards_updated' && flashcardsCtrl) {
+                    flashcardsCtrl.refreshFlashcards();
                 }
             } catch (e) {}
         };

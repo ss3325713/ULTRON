@@ -121,10 +121,12 @@ unified_dashboard = UnifiedDashboardService(
     knowledge_library=knowledge_library,
     planner_automation=planner_automation,
     calendar_service=calendar_service,
+    youtube_service=youtube_service,
 )
 brain.learning_memory = learning_memory
 brain.knowledge_library = knowledge_library
 brain.calendar_service = calendar_service
+brain.youtube_service = youtube_service
 brain.unified_dashboard = unified_dashboard
 brain.scheduler.set_dependencies(brain.executor, speaker)
 brain.mode_manager.set_dependencies(speaker=speaker)

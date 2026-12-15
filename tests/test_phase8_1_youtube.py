@@ -262,3 +262,154 @@ def test_academic_auto_organization_no_duplicates_and_library_sync(tmp_path):
     svc.delete_video(added["id"])
     docs = knowledge.list_documents()
     assert all(d["id"] != added["knowledge_doc_id"] for d in docs)
+
+
+def test_duplicate_detection_7level_hierarchy_and_propagation(tmp_path):
+    from study.knowledge import KnowledgeLibraryService
+    from study.youtube_service import YouTubeLearningService
+
+    repo = _make_repo(tmp_path)
+    knowledge = KnowledgeLibraryService(repo=repo)
+    subj = repo.create_subject(name="Physics")
+    goal = repo.create_academic_goal(title="JEE Advanced 2027", exam_name="JEE Advanced", subject_id=subj["id"])
+    exam_node = repo.create_academic_node(goal_id=goal["id"], node_type="exam", title="JEE Paper 1", subject_id=subj["id"])
+    course_node = repo.create_academic_node(goal_id=goal["id"], node_type="course", title="Classical Mechanics", parent_node_id=exam_node["id"], subject_id=subj["id"])
+    chap_node = repo.create_academic_node(goal_id=goal["id"], node_type="chapter", title="Rotational Dynamics", parent_node_id=course_node["id"], subject_id=subj["id"])
+    topic_node = repo.create_academic_node(goal_id=goal["id"], node_type="topic", title="Moment of Inertia", parent_node_id=chap_node["id"], subject_id=subj["id"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "oembed" in str(request.url):
+            return httpx.Response(200, json={"title": "Moment of Inertia - Rotational Dynamics Physics", "author_name": "Prof B"})
+        return httpx.Response(404)
+
+    svc = YouTubeLearningService(
+        repo=repo,
+        knowledge=knowledge,
+        http_client_factory=lambda: httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+    first = svc.add_video(url="https://www.youtube.com/watch?v=Rotate12345", subtopic_text="Parallel Axis Theorem")
+    assert first["already_saved"] is False
+    v1 = first["video"]
+    assert v1["goal_id"] == goal["id"]
+    assert v1["course_node_id"] == course_node["id"]
+    assert v1["chapter_node_id"] == chap_node["id"]
+    assert v1["topic_node_id"] == topic_node["id"]
+
+    # Adding same video via youtu.be must open existing record without duplicating or overwriting progress
+    svc.update_progress(v1["id"], last_position_sec=120, watched_delta_sec=30, duration_sec=600, segments=[[0, 30]], watch_token="dup-check-1")
+    dup = svc.add_video(url="https://youtu.be/Rotate12345")
+    assert dup["already_saved"] is True
+    assert dup["video"]["id"] == v1["id"]
+    assert dup["video"]["watched_sec"] == 30
+
+    # Add unified note & verify classification edit propagates across notes, history, and Knowledge Library
+    note = svc.add_note(v1["id"], timestamp_sec=45, content="I = I_cm + Md^2 proof", client_note_id="cn-1")
+    note_dup = svc.add_note(v1["id"], timestamp_sec=45, content="I = I_cm + Md^2 proof", client_note_id="cn-1")
+    assert note["id"] == note_dup["id"]
+
+    other_subj = repo.create_subject(name="Applied Mechanics")
+    corrected = svc.update_video(
+        v1["id"],
+        {"subject_id": other_subj["id"], "new_topic_title": "Torque and Angular Momentum", "classification_status": "confirmed"},
+    )
+    assert corrected["subject_id"] == other_subj["id"]
+    assert corrected["classification_source"] == "user_override"
+    assert len(corrected["classification_history"]) >= 2
+
+    all_notes = svc.list_notes(video_record_id=v1["id"])
+    assert len(all_notes) == 1
+    assert all_notes[0]["subject_id"] == other_subj["id"]
+    assert all_notes[0]["topic_node_id"] == corrected["topic_node_id"]
+
+    lib_doc = knowledge.get_document(corrected["knowledge_doc_id"])
+    assert lib_doc is not None and lib_doc["subject_id"] == other_subj["id"]
+
+
+def test_unique_coverage_speed_lww_and_learning_materials_and_ai_context(tmp_path):
+    from study.knowledge import KnowledgeLibraryService
+    from study.youtube_service import YouTubeLearningService
+
+    repo = _make_repo(tmp_path)
+    knowledge = KnowledgeLibraryService(repo=repo)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "oembed" in str(request.url):
+            return httpx.Response(200, json={"title": "Thermodynamics First Law", "author_name": "Prof C"})
+        if "timedtext" in str(request.url):
+            return httpx.Response(
+                200,
+                text="<transcript><text start='0' dur='10'>The first law of thermodynamics states conservation of energy dQ = dU + dW.</text><text start='10' dur='10'>Isothermal expansion keeps temperature constant so dU equals zero for ideal gases.</text></transcript>",
+            )
+        return httpx.Response(404)
+
+    svc = YouTubeLearningService(
+        repo=repo,
+        knowledge=knowledge,
+        http_client_factory=lambda: httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    v = svc.add_video(url="https://www.youtube.com/watch?v=ThermoFirst")["video"]
+
+    # 1. Watch 60 real sec at 1.5x -> actual watched_sec is 60 (NOT 90), segments cover [0, 60] (capped proportionally)
+    p1 = svc.update_progress(
+        v["id"],
+        last_position_sec=60,
+        watched_delta_sec=60,
+        duration_sec=600,
+        playback_rate=1.5,
+        segments=[[0, 60]],
+        position_updated_at=1000.0,
+        watch_token="tok-fast-1",
+    )
+    assert p1["watched_sec"] == 60
+    assert p1["unique_watched_sec"] == 60
+    assert p1["coverage_pct"] == 10.0
+
+    # 2. Rewatch [0, 60] for another 60 real sec -> actual becomes 120s, unique stays 60s (10.0%), NOT 20%
+    p2 = svc.update_progress(
+        v["id"],
+        last_position_sec=55,
+        watched_delta_sec=60,
+        duration_sec=600,
+        playback_rate=1.0,
+        segments=[[0, 60]],
+        position_updated_at=2000.0,
+        watch_token="tok-rewatch-2",
+    )
+    assert p2["watched_sec"] == 120
+    assert p2["unique_watched_sec"] == 60
+    assert p2["coverage_pct"] == 10.0
+
+    # 3. Stale LWW position_updated_at (1500 < 2000) must NOT overwrite resume position 55, and oversized seek [100, 500] must be rejected
+    p3 = svc.update_progress(
+        v["id"],
+        last_position_sec=500,
+        watched_delta_sec=5,
+        duration_sec=600,
+        playback_rate=1.0,
+        segments=[[100, 500]],
+        position_updated_at=1500.0,
+        watch_token="tok-seek-stale-3",
+    )
+    assert p3["last_position_sec"] == 55
+    assert p3["unique_watched_sec"] == 60
+
+    # 4. Analytics shows 3 sessions, repeated section [00:00-00:30] >= 2 sessions
+    analytics = svc.get_video_analytics(days=30, video_record_id=v["id"])
+    assert analytics["total_sessions"] == 3
+    assert any(r["rewatch_count"] >= 2 for r in analytics["repeated_sections"])
+
+    # 5. Automated materials, deduplicated flashcards, and AI context grounding
+    mats = svc.prepare_learning_materials(v["id"], generate_cards=True, card_count=3)
+    assert len(mats["concepts"]) >= 1
+    cards1 = svc.generate_flashcards(v["id"], count=3)
+    assert len(cards1) == 0  # already generated above, deduplicated cleanly!
+
+    ai_ctx = svc.format_ai_context_block("first law thermodynamics", limit=3)
+    assert "Thermodynamics First Law" in ai_ctx
+    assert "Unique Coverage: 10.0%" in ai_ctx
+
+    # 6. Cross-device LWW player state
+    st1 = svc.update_player_state({"video_record_id": v["id"], "video_id": "ThermoFirst", "position_sec": 95, "updated_at": 500.0})
+    st_stale = svc.update_player_state({"video_record_id": v["id"], "video_id": "ThermoFirst", "position_sec": 12, "updated_at": 400.0})
+    assert st_stale["position_sec"] == st1["position_sec"] == 95

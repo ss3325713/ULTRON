@@ -67,6 +67,7 @@ class StudyPrefsUpdateRequest(BaseModel):
     daily_goal_min: Optional[int] = Field(default=None, ge=10, le=720)
     ambient_sound: Optional[str] = None
     ambient_volume: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    yt_player_layout: Optional[str] = Field(default=None, pattern="^(right|below|theatre)$")
 
 
 class SubjectCreateRequest(BaseModel):

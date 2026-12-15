@@ -439,6 +439,14 @@
                     </form>
 
                     <div id="cornell-notes-list" class="mgmt-list" style="margin-top:0.9rem;"></div>
+
+                    <div id="yt-unified-notes-card" class="desk-subcard" style="margin-top:0.95rem;">
+                        <div class="card-header" style="margin-bottom:0.45rem;">
+                            <div class="desk-subcard-title"><i class="fa-brands fa-youtube" style="color:#d46359; margin-right:0.35rem;"></i>Unified YouTube Lecture Notes (Timestamped)</div>
+                            <span id="yt-unified-notes-count" class="badge-soft">0 notes</span>
+                        </div>
+                        <div id="yt-unified-notes-list" class="mgmt-list"></div>
+                    </div>
                 </div>
 
                 <div id="subpane-journal" class="hidden">
@@ -572,6 +580,15 @@
                         </div>
                         <div id="analytics-achievements-list" class="mgmt-list"></div>
                     </div>
+                </div>
+
+                <div id="analytics-youtube-card" class="desk-subcard" style="margin-top:0.85rem;">
+                    <div class="card-header">
+                        <div class="desk-subcard-title">
+                            <i class="fa-brands fa-youtube" style="color:#d46359; margin-right:0.35rem;" aria-hidden="true"></i>YouTube Lecture Coverage, Real Watch Time &amp; Hotspots
+                        </div>
+                    </div>
+                    <div id="analytics-youtube-body" class="mgmt-list"></div>
                 </div>
             </div>
 
@@ -781,6 +798,10 @@
                             </div>
                             <div id="mastery-breakdown" class="mastery-breakdown" style="margin-top:0.5rem; font-size:0.75rem; color:var(--text-muted);"></div>
                         </div>
+                        <div id="academic-linked-videos-box" style="margin-top:0.75rem;">
+                            <div class="desk-subcard-title" style="font-size:0.82rem; margin-bottom:0.35rem;">Linked YouTube Lectures</div>
+                            <div id="academic-linked-videos-list" class="mgmt-list"></div>
+                        </div>
                     </div>
 
                     <div class="desk-subcard">
@@ -955,15 +976,18 @@
                 </div>
             </div>
 
-            <!-- 4K: YouTube Learning Videos (Phase 8.1) -->
+            <!-- 4K: YouTube Learning Videos (Phase 8.1 / Phase 9 Complete Integration) -->
             <div id="desk-pane-videos" class="desk-pane hidden" role="tabpanel" aria-label="YouTube Learning Videos">
-                <div class="desk-split-grid">
-                    <div class="desk-subcard">
-                        <div class="desk-subcard-title" style="margin-bottom:0.5rem;">
-                            <i class="fa-brands fa-youtube" style="color:#ff4d4d; margin-right:0.35rem;" aria-hidden="true"></i>Add YouTube Video
+                <div class="yt-library-shell">
+                    <div class="desk-subcard yt-library-sidebar">
+                        <div class="card-header" style="margin-bottom:0.5rem;">
+                            <div class="desk-subcard-title">
+                                <i class="fa-brands fa-youtube" style="color:#d46359; margin-right:0.35rem;" aria-hidden="true"></i>Video Library
+                            </div>
+                            <span id="yt-sync-badge" class="badge-soft">Synced</span>
                         </div>
-                        <form id="yt-add-form" class="academia-form-grid" style="margin-bottom:0.85rem;">
-                            <input id="yt-url-input" type="url" class="academia-field span-full" placeholder="Paste YouTube video link (youtube.com/watch?v=... or youtu.be/...)" required>
+                        <form id="yt-add-form" class="academia-form-grid" style="margin-bottom:0.75rem;">
+                            <input id="yt-url-input" type="url" class="academia-field span-full" placeholder="Paste YouTube URL (watch, youtu.be, shorts, live)..." required>
                             <select id="yt-subject-select" class="academia-select" aria-label="Subject (optional auto-classify)">
                                 <option value="">Auto-classify Subject</option>
                             </select>
@@ -971,78 +995,141 @@
                             <button id="yt-add-btn" type="submit" class="btn-primary-amber btn-mini-primary span-full">Add &amp; Analyze Video</button>
                         </form>
 
-                        <div class="card-header" style="margin-bottom:0.45rem; flex-wrap:wrap; gap:0.4rem;">
-                            <div class="desk-subcard-title">Saved Videos</div>
-                            <div class="form-actions-inline" style="flex-wrap:wrap; gap:0.35rem;">
-                                <input id="yt-search-input" type="search" class="academia-field" placeholder="Search videos..." style="max-width:145px;" aria-label="Search saved videos">
-                                <select id="yt-filter-status" class="academia-select" aria-label="Filter by completion" style="max-width:125px;">
-                                    <option value="">All Status</option>
-                                    <option value="not_started">Not Started</option>
-                                    <option value="in_progress">In Progress</option>
-                                    <option value="completed">Completed</option>
-                                </select>
-                                <select id="yt-filter-subject" class="academia-select" aria-label="Filter videos by subject" style="max-width:140px;">
-                                    <option value="">All Subjects</option>
-                                </select>
-                            </div>
+                        <div class="card-header" style="margin-bottom:0.45rem; flex-wrap:wrap; gap:0.35rem;">
+                            <input id="yt-search-input" type="search" class="academia-field" placeholder="Search title, channel, topic..." style="flex:1 1 140px;" aria-label="Search saved videos">
+                            <select id="yt-filter-status" class="academia-select" aria-label="Filter by completion" style="max-width:120px;">
+                                <option value="">All Status</option>
+                                <option value="not_started">Not Started</option>
+                                <option value="in_progress">In Progress</option>
+                                <option value="completed">Completed</option>
+                            </select>
+                            <select id="yt-filter-subject" class="academia-select" aria-label="Filter videos by subject" style="max-width:135px;">
+                                <option value="">All Subjects</option>
+                            </select>
                         </div>
                         <div id="yt-videos-list" class="mgmt-list"></div>
                     </div>
 
-                    <div class="desk-subcard">
-                        <div id="yt-player-empty" class="mgmt-empty">Select a saved video or paste a YouTube link to watch, track progress, and take timestamped notes.</div>
+                    <div class="desk-subcard yt-workspace-main">
+                        <div id="yt-player-empty" class="mgmt-empty">
+                            Select a lecture from your library or paste a YouTube link to watch in ULTRON's distraction-free workspace with genuine watch tracking, unique coverage, unified notes, and automated study materials.
+                        </div>
                         <div id="yt-player-panel" class="hidden">
-                            <div class="card-header" style="margin-bottom:0.5rem;">
-                                <div>
-                                    <div id="yt-active-title" class="desk-subcard-title">Video Title</div>
+                            <div class="card-header" style="margin-bottom:0.55rem; flex-wrap:wrap; gap:0.5rem;">
+                                <div style="min-width:0; flex:1 1 240px;">
+                                    <div id="yt-active-title" class="desk-subcard-title" style="word-break:break-word;">Video Title</div>
                                     <div id="yt-active-meta" class="mgmt-item-meta"></div>
+                                    <div id="yt-hierarchy-breadcrumb" class="mgmt-item-meta" style="color:var(--emw-accent-bright); margin-top:2px;"></div>
                                 </div>
-                                <a id="yt-open-external" href="#" target="_blank" rel="noopener" class="pill-btn btn-mini hidden">Open on YouTube ↗</a>
-                            </div>
-                            <div id="yt-embed-wrap" style="position:relative; padding-bottom:56.25%; height:0; overflow:hidden; border-radius:0.65rem; border:1px solid var(--border-soft); background:#0b0908; margin-bottom:0.65rem;">
-                                <div id="yt-player-host" style="position:absolute; top:0; left:0; width:100%; height:100%;"></div>
-                                <iframe id="yt-iframe" class="hidden" title="YouTube Video Player" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="position:absolute; top:0; left:0; width:100%; height:100%; border:0;"></iframe>
-                            </div>
-                            <div id="yt-embed-fallback" class="hidden mgmt-empty" style="margin-bottom:0.65rem;">
-                                Embedding is unavailable or restricted for this video. <a id="yt-fallback-link" href="#" target="_blank" rel="noopener" class="pill-btn btn-mini" style="margin-left:0.4rem;">Open on YouTube ↗</a>
-                            </div>
-
-                            <div class="form-actions-inline" style="margin-bottom:0.65rem; flex-wrap:wrap; gap:0.4rem;">
-                                <span id="yt-progress-badge" class="badge-soft badge-amber">0% watched</span>
-                                <span id="yt-watched-badge" class="badge-soft">Actual watch: 0:00</span>
-                                <span id="yt-availability-badge" class="badge-soft">Embed: Ready</span>
-                                <span id="yt-transcript-badge" class="badge-soft">Transcript: checking</span>
-                                <input id="yt-pos-input" type="number" min="0" class="academia-field" style="max-width:85px;" placeholder="Pos (s)" aria-label="Resume position in seconds">
-                                <button id="yt-save-pos-btn" type="button" class="pill-btn btn-mini">Save Pos</button>
-                                <button id="yt-mark-complete-btn" type="button" class="pill-btn btn-mini">Mark Completed</button>
-                                <button id="yt-summarize-btn" type="button" class="pill-btn btn-mini">Summarize Transcript</button>
-                                <button id="yt-quiz-btn" type="button" class="pill-btn btn-mini">Generate Quiz</button>
-                            </div>
-                            <div id="yt-chapters-box" class="hidden form-actions-inline" style="margin-bottom:0.65rem; flex-wrap:wrap; gap:0.35rem;"></div>
-
-                            <div id="yt-classification-box" class="mgmt-item" style="margin-bottom:0.65rem;">
-                                <div class="mgmt-item-meta" id="yt-classification-msg"></div>
-                                <div class="form-actions-inline" style="margin-top:0.35rem; flex-wrap:wrap; gap:0.35rem;">
-                                    <select id="yt-assign-subject" class="academia-select" aria-label="Assign Subject" style="max-width:160px;">
-                                        <option value="">Select Subject</option>
-                                    </select>
-                                    <select id="yt-assign-topic" class="academia-select" aria-label="Assign Topic" style="max-width:165px;">
-                                        <option value="">Select Topic</option>
-                                    </select>
-                                    <input id="yt-new-topic-input" type="text" class="academia-field" placeholder="Or create new topic..." maxlength="120" style="max-width:170px;" aria-label="Create new topic if needed">
-                                    <button id="yt-save-class-btn" type="button" class="btn-primary-amber btn-mini-primary">Confirm Location</button>
+                                <div class="form-actions-inline" style="flex-wrap:wrap; gap:0.35rem;">
+                                    <div class="emw-segmented" role="group" aria-label="Player Layout">
+                                        <button type="button" class="yt-layout-btn active" data-yt-layout="right" title="Right Learning Panel"><i class="fa-solid fa-table-columns"></i> Right</button>
+                                        <button type="button" class="yt-layout-btn" data-yt-layout="below" title="Below-Video Panel"><i class="fa-solid fa-bars"></i> Below</button>
+                                        <button type="button" class="yt-layout-btn" data-yt-layout="theatre" title="Theatre Mode"><i class="fa-solid fa-tv"></i> Theatre</button>
+                                    </div>
+                                    <button id="yt-minimize-btn" type="button" class="pill-btn btn-mini" title="Minimize to Persistent Mini Player"><i class="fa-solid fa-compress"></i> Mini Player</button>
+                                    <a id="yt-open-external" href="#" target="_blank" rel="noopener" class="pill-btn btn-mini hidden">Open on YouTube ↗</a>
                                 </div>
                             </div>
 
-                            <div id="yt-summary-box" class="hidden mgmt-item" style="margin-bottom:0.65rem;"></div>
+                            <div id="yt-workspace-grid" class="yt-workspace-grid yt-layout-right">
+                                <div class="yt-player-col">
+                                    <div id="yt-video-slot" class="yt-video-slot"></div>
+                                    <div id="yt-embed-fallback" class="hidden mgmt-empty" style="margin-bottom:0.65rem;">
+                                        Embedding is unavailable or restricted for this video. <a id="yt-fallback-link" href="#" target="_blank" rel="noopener" class="pill-btn btn-mini" style="margin-left:0.4rem;">Open on YouTube ↗</a>
+                                    </div>
 
-                            <div class="desk-subcard-title" style="margin-bottom:0.4rem;">Timestamped Notes</div>
-                            <form id="yt-note-form" class="academia-form-row" style="margin-bottom:0.55rem;">
-                                <input id="yt-note-ts" type="number" min="0" class="academia-field" style="max-width:95px;" placeholder="Sec (e.g. 90)" value="0">
-                                <input id="yt-note-text" type="text" class="academia-field" placeholder="Add timestamped note..." required>
-                                <button type="submit" class="btn-primary-amber btn-mini-primary">Add</button>
-                            </form>
-                            <div id="yt-notes-list" class="mgmt-list"></div>
+                                    <div class="yt-metrics-strip" style="margin-top:0.55rem;">
+                                        <div class="yt-metric-pill">
+                                            <span class="yt-metric-k">Actual Watch</span>
+                                            <strong id="yt-watched-badge" class="yt-metric-v">0:00</strong>
+                                        </div>
+                                        <div class="yt-metric-pill">
+                                            <span class="yt-metric-k">Unique Coverage</span>
+                                            <strong id="yt-progress-badge" class="yt-metric-v">0% (not_started)</strong>
+                                        </div>
+                                        <div class="yt-metric-pill">
+                                            <span class="yt-metric-k">Player Status</span>
+                                            <strong id="yt-availability-badge" class="yt-metric-v">Ready</strong>
+                                        </div>
+                                        <div class="yt-metric-pill">
+                                            <span class="yt-metric-k">Captions</span>
+                                            <strong id="yt-transcript-badge" class="yt-metric-v">Checking</strong>
+                                        </div>
+                                    </div>
+
+                                    <div class="form-actions-inline" style="margin-top:0.5rem; margin-bottom:0.5rem; flex-wrap:wrap; gap:0.35rem;">
+                                        <input id="yt-pos-input" type="number" min="0" class="academia-field" style="max-width:85px;" placeholder="Pos (s)" aria-label="Resume position in seconds">
+                                        <button id="yt-save-pos-btn" type="button" class="pill-btn btn-mini">Save Resume Pos</button>
+                                        <button id="yt-mark-complete-btn" type="button" class="pill-btn btn-mini">Mark Completed</button>
+                                    </div>
+                                </div>
+
+                                <div class="yt-learning-col">
+                                    <div class="yt-learn-tabs" role="tablist" aria-label="Video Learning Tools">
+                                        <button type="button" class="preset-chip active" data-yt-panel-tab="notes">Notes</button>
+                                        <button type="button" class="preset-chip" data-yt-panel-tab="materials">Summary &amp; Cards</button>
+                                        <button type="button" class="preset-chip" data-yt-panel-tab="chapters">Chapters</button>
+                                        <button type="button" class="preset-chip" data-yt-panel-tab="hierarchy">Hierarchy</button>
+                                        <button type="button" class="preset-chip" data-yt-panel-tab="analytics">Analytics</button>
+                                    </div>
+
+                                    <!-- Panel 1: Unified Timestamped Notes -->
+                                    <div class="yt-learn-pane" data-yt-pane="notes">
+                                        <form id="yt-note-form" class="academia-form-grid" style="margin-bottom:0.55rem;">
+                                            <div class="form-actions-inline span-full" style="gap:0.35rem;">
+                                                <input id="yt-note-ts" type="number" min="0" class="academia-field" style="max-width:90px;" placeholder="Sec" value="0" aria-label="Note timestamp in seconds">
+                                                <button id="yt-capture-ts-btn" type="button" class="pill-btn btn-mini" title="Capture live playback timestamp"><i class="fa-regular fa-clock"></i> Live Time</button>
+                                            </div>
+                                            <input id="yt-note-text" type="text" class="academia-field span-full" placeholder="Write timestamped note (synced to Study Notes &amp; AI Mentor)..." required>
+                                            <button type="submit" class="btn-primary-amber btn-mini-primary span-full">Save Unified Note</button>
+                                        </form>
+                                        <div id="yt-notes-list" class="mgmt-list"></div>
+                                    </div>
+
+                                    <!-- Panel 2: Summary, Concepts, Chapter Notes, Flashcards & Quiz -->
+                                    <div class="yt-learn-pane hidden" data-yt-pane="materials">
+                                        <div class="form-actions-inline" style="margin-bottom:0.55rem; flex-wrap:wrap; gap:0.35rem;">
+                                            <button id="yt-materials-btn" type="button" class="btn-primary-amber btn-mini-primary">Auto-Prepare Materials</button>
+                                            <button id="yt-summarize-btn" type="button" class="pill-btn btn-mini">Summarize Transcript</button>
+                                            <button id="yt-flashcards-btn" type="button" class="pill-btn btn-mini">Create Flashcards</button>
+                                            <button id="yt-quiz-btn" type="button" class="pill-btn btn-mini">Generate Quiz</button>
+                                        </div>
+                                        <div id="yt-summary-box" class="hidden mgmt-item" style="margin-bottom:0.5rem; white-space:pre-wrap;"></div>
+                                        <div id="yt-concepts-list" class="mgmt-list" style="margin-bottom:0.5rem;"></div>
+                                        <div id="yt-chapter-notes-list" class="mgmt-list"></div>
+                                    </div>
+
+                                    <!-- Panel 3: Chapters -->
+                                    <div class="yt-learn-pane hidden" data-yt-pane="chapters">
+                                        <div id="yt-chapters-box" class="mgmt-list"></div>
+                                    </div>
+
+                                    <!-- Panel 4: 7-Level Academic Hierarchy & History -->
+                                    <div class="yt-learn-pane hidden" data-yt-pane="hierarchy">
+                                        <div id="yt-classification-box" class="mgmt-item" style="margin-bottom:0.5rem;">
+                                            <div class="mgmt-item-meta" id="yt-classification-msg"></div>
+                                            <div class="academia-form-grid" style="margin-top:0.4rem;">
+                                                <select id="yt-assign-goal" class="academia-select" aria-label="Assign Goal"><option value="">Goal (Optional)</option></select>
+                                                <select id="yt-assign-exam" class="academia-select" aria-label="Assign Exam"><option value="">Exam Node (Optional)</option></select>
+                                                <select id="yt-assign-course" class="academia-select" aria-label="Assign Course"><option value="">Course Node (Optional)</option></select>
+                                                <select id="yt-assign-subject" class="academia-select" aria-label="Assign Subject"><option value="">Select Subject</option></select>
+                                                <select id="yt-assign-chapter" class="academia-select" aria-label="Assign Chapter"><option value="">Chapter Node</option></select>
+                                                <select id="yt-assign-topic" class="academia-select" aria-label="Assign Topic"><option value="">Topic Node</option></select>
+                                                <input id="yt-new-topic-input" type="text" class="academia-field" placeholder="Or new topic (no duplicate)..." maxlength="120" aria-label="Create new topic if needed">
+                                                <input id="yt-edit-subtopic" type="text" class="academia-field" placeholder="Subtopic label..." maxlength="180" aria-label="Subtopic text">
+                                                <button id="yt-save-class-btn" type="button" class="btn-primary-amber btn-mini-primary span-full">Save &amp; Propagate Classification</button>
+                                            </div>
+                                        </div>
+                                        <div id="yt-classification-history" class="mgmt-list"></div>
+                                    </div>
+
+                                    <!-- Panel 5: Video Watch Analytics & Repeated Sections -->
+                                    <div class="yt-learn-pane hidden" data-yt-pane="analytics">
+                                        <div id="yt-video-analytics-box" class="mgmt-list"></div>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -1143,6 +1230,24 @@
             </div>
             </aside>
         </div>
+    </div>
+</div>
+
+<!-- ZERO-RELOAD PERSISTENT YOUTUBE PLAYER STAGE (never reparented across Study Space tabs) -->
+<div id="yt-player-stage" class="yt-player-stage yt-stage--inline hidden" aria-label="Persistent Lecture Player">
+    <div id="yt-mini-chrome" class="yt-mini-chrome">
+        <span id="yt-mini-title" class="yt-mini-title">YouTube Lecture</span>
+        <div class="yt-mini-controls">
+            <button id="yt-mini-back10" type="button" class="pill-btn btn-mini" title="Seek back 10s">-10s</button>
+            <button id="yt-mini-play" type="button" class="pill-btn btn-mini" title="Play/Pause"><i class="fa-solid fa-play"></i></button>
+            <button id="yt-mini-fwd10" type="button" class="pill-btn btn-mini" title="Seek forward 10s">+10s</button>
+            <button id="yt-mini-restore" type="button" class="btn-primary-amber btn-mini-primary" title="Return to Video Workspace">Workspace</button>
+            <button id="yt-mini-close" type="button" class="pill-btn btn-mini" title="Close Mini Player"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+    </div>
+    <div id="yt-embed-wrap" class="yt-embed-wrap">
+        <div id="yt-player-host" style="position:absolute; top:0; left:0; width:100%; height:100%;"></div>
+        <iframe id="yt-iframe" class="hidden" title="YouTube Video Player" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen style="position:absolute; top:0; left:0; width:100%; height:100%; border:0;"></iframe>
     </div>
 </div>
 

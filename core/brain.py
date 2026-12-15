@@ -68,6 +68,7 @@ class UltronBrain:
         self._history_local = threading.local()
         self.learning_memory = None
         self.knowledge_library = None
+        self.youtube_service = None
         self.unified_dashboard = None
         self.vision_detector = None
         self.api_key = GEMINI_API_KEY
@@ -964,6 +965,13 @@ class UltronBrain:
                 knowledge_ctx = knowledge_library.format_context_block(user_message, limit=3)
             except Exception:
                 logger.warning("Knowledge library retrieval failed; continuing without it", exc_info=True)
+        youtube_ctx = ""
+        youtube_service = getattr(self, "youtube_service", None)
+        if youtube_service:
+            try:
+                youtube_ctx = youtube_service.format_ai_context_block(user_message, limit=4)
+            except Exception:
+                logger.warning("YouTube context retrieval failed; continuing without it", exc_info=True)
         unified_ctx = ""
         unified_dashboard = getattr(self, "unified_dashboard", None)
         if unified_dashboard:
@@ -999,6 +1007,7 @@ class UltronBrain:
             f"=== CURRENT USER PROFILE ===\n{learner_ctx}\n\n"
             f"=== SHARED LEARNING MEMORY ===\n{memory_ctx or '- No saved learning memories.'}\n\n"
             f"=== SHARED KNOWLEDGE LIBRARY ===\n{knowledge_ctx or '- No matching library excerpts.'}\n\n"
+            f"=== YOUTUBE LECTURES & UNIFIED NOTES ===\n{youtube_ctx or '- No saved YouTube lectures yet.'}\n\n"
             f"=== UNIFIED ACADEMIC & PLANNER CONTEXT ===\n{unified_ctx or '- No active academic goals or schedule.'}\n\n"
             f"=== REAL-TIME SENSORY & MODE STATUS ===\n{chr(10).join(sensory_info)}\n\n"
             f"=== RECENT CHAT HISTORY ===\n"

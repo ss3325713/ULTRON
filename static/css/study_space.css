@@ -2008,3 +2008,184 @@ select:focus-visible {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* ==========================================================================
+   YouTube Integrated Learning Workspace & Zero-Reload Persistent Mini Player
+   ========================================================================== */
+.yt-library-shell {
+  display: grid;
+  grid-template-columns: minmax(270px, 340px) minmax(0, 1fr);
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.yt-workspace-grid {
+  display: grid;
+  gap: 0.85rem;
+  align-items: start;
+}
+
+.yt-workspace-grid.yt-layout-right {
+  grid-template-columns: minmax(0, 1.28fr) minmax(290px, 1fr);
+}
+
+.yt-workspace-grid.yt-layout-below {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.yt-workspace-grid.yt-layout-theatre {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.yt-workspace-grid.yt-layout-theatre .yt-video-slot {
+  max-height: 68vh;
+}
+
+.yt-video-slot {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 0.7rem;
+  background: rgba(11, 9, 8, 0.78);
+  border: 1px dashed var(--border-soft);
+  position: relative;
+}
+
+.yt-player-stage {
+  border-radius: 0.7rem;
+  overflow: hidden;
+  background: #0b0908;
+  border: 1px solid var(--border-brass);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  transition: box-shadow 180ms ease;
+}
+
+.yt-player-stage.yt-stage--inline {
+  position: fixed;
+  z-index: 25;
+}
+
+.yt-player-stage.yt-stage--inline .yt-mini-chrome {
+  display: none;
+}
+
+.yt-player-stage.yt-stage--mini {
+  position: fixed !important;
+  right: 18px !important;
+  bottom: 18px !important;
+  top: auto !important;
+  left: auto !important;
+  width: min(350px, calc(100vw - 24px)) !important;
+  height: auto !important;
+  z-index: 68;
+}
+
+.yt-mini-chrome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  padding: 0.4rem 0.55rem;
+  background: rgba(16, 13, 10, 0.96);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.yt-mini-title {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-parchment);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+
+.yt-mini-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.yt-embed-wrap {
+  position: relative;
+  width: 100%;
+  padding-bottom: 56.25%;
+  height: 0;
+  background: #0b0908;
+}
+
+.yt-metrics-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.yt-metric-pill {
+  padding: 0.42rem 0.55rem;
+  border-radius: 0.55rem;
+  background: rgba(18, 14, 10, 0.72);
+  border: 1px solid var(--border-soft);
+  min-width: 0;
+}
+
+.yt-metric-k {
+  display: block;
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.yt-metric-v {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--text-parchment);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yt-learn-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.6rem;
+}
+
+.yt-source-tag {
+  display: inline-block;
+  padding: 0.08rem 0.38rem;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.yt-source-tag.is-source {
+  background: rgba(110, 158, 118, 0.22);
+  color: #a9d9b0;
+}
+
+.yt-source-tag.is-ai {
+  background: rgba(217, 155, 67, 0.2);
+  color: var(--amber-bright);
+}
+
+@media (max-width: 1120px) {
+  .yt-library-shell,
+  .yt-workspace-grid.yt-layout-right {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 680px) {
+  .yt-metrics-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .yt-player-stage.yt-stage--mini {
+    right: 10px !important;
+    bottom: 10px !important;
+    width: calc(100vw - 20px) !important;
+  }
+}
